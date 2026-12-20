@@ -77,3 +77,5 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - Text in joined or right-to-left scripts is drawn correctly but cannot be animated letter by letter.
 - Built-in audio is simple synthesis. It was checked for level, timing and clipping, not judged by ear.
 - Only tested on Windows 11. The macOS and Linux font paths and RIFE downloads are untested.
+- iter-60: a new user's walk through the README. `npm run report` would have deleted the benchmark rows since iter-32, because they were never added to `benchmarks/history.jsonl`; they are in it now and the report reproduces the file. Output paths, `--crf` and `--times` are checked before any work; previews no longer replace videos, and each MCP server has a preview picture of its own.
+- iter-60: motion blur makes a render three to five times slower (ball 0.88 to 4.0 s, characters 1.5 to 7.2 s, launch 2.3 to 7.3 s; three runs each, nothing else running).

@@ -4,7 +4,7 @@ Claude writes a short description of a scene with a few keyframes. Your computer
 
 It makes motion graphics, explainers, animated text, charts and simple character scenes. It does not make photorealistic video.
 
-A typical 5-8 second clip is a few hundred tokens of JSON and renders in 1-3 seconds at 720p60 on an RTX 5070 laptop. See [BENCHMARKS.md](BENCHMARKS.md).
+A typical 5-8 second clip is a few hundred tokens of JSON and renders in 1-3 seconds at 720p60 on an RTX 5070 laptop. Motion blur (`mblur`) draws several pictures for each frame, so such a clip takes three to five times as long. See [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Install
 
@@ -68,6 +68,8 @@ Replies contain paths, numbers and short notes only, never image or video data. 
 node src/cli.js preview benchmarks/ball.json
 node src/cli.js render benchmarks/ball.json -o ball.mp4
 ```
+
+If a render is killed, for example by closing Claude in the middle of one, hidden files named `.lve-...` can stay beside the output. The next render into that folder removes them.
 
 ## The scene format
 

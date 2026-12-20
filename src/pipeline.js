@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat, statfs, writeFile, rename } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileScene } from './scene.js';
 import { rasterize, renderPng } from './raster.js';
@@ -18,14 +18,14 @@ const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
 const MIN_FREE_BYTES = 5e9, MAX_TEMP_BYTES = 20e9;
 
-const running = new Set();
-/** Stop every program this process started. */
-export const stopAll = () => { for (const child of running) child.kill(); };
+const running = new Set(); let stopping = false;
+/** Stop every program this process started, and start no more. A render then fails and removes its temporary files. */
+export const stopAll = () => { stopping = true; for (const child of running) child.kill(); };
 
 /** Run a program with a time limit, keeping only the tail of its output. */
 export function run(cmd, args, { timeout = 600_000, cwd, feed, withStderr, signal } = {}) {
   return new Promise((ok, fail) => {
-    if (signal?.aborted) return fail(new Error('cancelled'));
+    if (signal?.aborted || stopping) return fail(new Error('cancelled'));
     const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: [feed ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     let out = '', err = '', fed = Promise.resolve(), timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeout);
@@ -39,7 +39,7 @@ export function run(cmd, args, { timeout = 600_000, cwd, feed, withStderr, signa
     child.on('close', async (code) => {
       finish();
       const fedError = await fed.then(() => null, (e) => e);
-      if (signal?.aborted) fail(new Error('cancelled'));
+      if (signal?.aborted || stopping) fail(new Error('cancelled'));
       else if (code === 0 && !fedError) ok(withStderr ? out + err : out);
       else fail(code === 0 ? fedError : new Error(`${cmd} ${timedOut ? `timed out after ${timeout / 1000}s` : `exited with code ${code}`}: ${err.trim().split('\n').slice(-6).join('\n')}`));
     });
@@ -73,7 +73,7 @@ export const rifeBytes = (width, height, images) => width * height * 3 * images;
  */
 export async function cleanStale(outDir, workDir = join(ROOT, 'interpolated')) {
   const ended = (pid) => { try { process.kill(Number(pid), 0); return false; } catch (err) { return err.code === 'ESRCH'; } };
-  for (const [dir, pattern, folders] of [[outDir, /^\.lve-(\d+)-[0-9a-f]{12}\.part\.(?:mp4|wav)$/, false], [workDir, /^job-(\d+)-\w{6}$/, true]]) {
+  for (const [dir, pattern, folders] of [[outDir, /^\.lve-(\d+)-[0-9a-f]{12}\.part\.(?:mp4|wav|jpe?g)$/, false], [join(ROOT, 'output'), /^preview-mcp-(\d+)\.jpg$/, false], [workDir, /^job-(\d+)-\w{6}$/, true]]) {
     if (!existsSync(dir)) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const pid = pattern.exec(entry.name)?.[1];
@@ -135,14 +135,21 @@ export async function renderStills(spec, times, dir, { scale = 1 } = {}) {
   return files;
 }
 
-const refuseFolder = (path) => { if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`output ${path} is a folder`); };
+/** Check where a file should go before any work is done, and make its folder. */
+async function prepare(path) {
+  const bad = process.platform === 'win32' && /[<>:"|?*\x00-\x1f]/.exec(path.slice(parse(path).root.length));
+  if (bad) throw new Error(`output ${path} contains ${JSON.stringify(bad[0])}, which Windows does not allow in file names; leave it out`);
+  if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`output ${path} is a folder`);
+  await mkdir(dirname(path), { recursive: true }).catch((err) => { throw new Error(`cannot create the folder ${dirname(path)} (${err.code}); choose another output path`); });
+}
 
-/** Move a finished video into place. Windows cannot replace a file that a player has open, so it then gets a free name beside it. */
+/** Move a finished video or preview into place. Windows cannot replace a file that a player has open, so it then gets a free name beside it. */
 async function moveInto(tmp, out, notes) {
   try { await rename(tmp, out); return out; } catch (err) {
     if (!['EPERM', 'EBUSY', 'EACCES'].includes(err.code) || !existsSync(out)) throw err;
-    let n = 2; while (existsSync(out.replace(/\.mp4$/i, `-${n}.mp4`))) n++;
-    const other = out.replace(/\.mp4$/i, `-${n}.mp4`);
+    const ext = extname(out), beside = (n) => `${out.slice(0, -ext.length)}-${n}${ext}`;
+    let n = 2; while (existsSync(beside(n))) n++;
+    const other = beside(n);
     await rename(tmp, other);
     notes.push(`${out} could not be replaced, probably because it is open in another program or write-protected; saved as ${other} instead`);
     return other;
@@ -161,16 +168,21 @@ export function previewTimes({ dur, parts }) {
 export async function previewSheet(spec, { times, output } = {}) {
   const scene = compileScene(spec);
   const warnings = [...scene.warnings, ...await readingNotes(scene, 1500)];
-  const at = times ?? previewTimes(scene);
+  const at = times ?? previewTimes(scene), odd = at.find((t) => !(t >= 0 && t <= scene.dur));
+  if (!at.length || at.length > 12 || odd !== undefined) throw new Error(`times must be 1 to 12 numbers of seconds from 0 to ${scene.dur}${odd === undefined ? '' : `, not ${odd}`}`);
   const cols = at.length > 1 ? 2 : 1, scale = Math.min(1, 720 / cols / scene.W);
-  const out = resolve(output || join(ROOT, 'output', `preview.jpg`));
-  refuseFolder(out);
-  await mkdir(dirname(out), { recursive: true });
-  await run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${Math.round(scene.W * scale)}x${Math.round(scene.H * scale)}`, '-i', '-', '-vf', `tile=${cols}x${Math.ceil(at.length / cols)}:padding=4:color=gray`, '-frames:v', '1', '-q:v', '6', '-update', '1', out], {
-    timeout: 60_000,
-    feed: (write) => rasterize(spec, at, write, { scale, workers: Math.min(4, at.length) }),
-  });
-  return { path: out, times: at, layout: 'left to right, then down', ...(!times && scene.parts.length > 12 && { shown: `12 of ${scene.parts.length} scenes; pass times to see others` }), ...(warnings.length && { notes: warnings }) };
+  const out = resolve(output || join(ROOT, 'output', 'preview.jpg'));
+  if (!/\.jpe?g$/i.test(out)) throw new Error('a preview is a picture; its output must end in .jpg');
+  await prepare(out);
+  const tmp = join(dirname(out), tempName('jpg')); let path;
+  try {
+    await run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${Math.round(scene.W * scale)}x${Math.round(scene.H * scale)}`, '-i', '-', '-vf', `tile=${cols}x${Math.ceil(at.length / cols)}:padding=4:color=gray`, '-frames:v', '1', '-q:v', '6', '-update', '1', tmp], {
+      timeout: 60_000,
+      feed: (write) => rasterize(spec, at, write, { scale, workers: Math.min(4, at.length) }),
+    });
+    path = await moveInto(tmp, out, warnings);
+  } finally { await rm(tmp, { force: true }); }
+  return { path, times: at, layout: 'left to right, then down', ...(!times && scene.parts.length > 12 && { shown: `12 of ${scene.parts.length} scenes; pass times to see others` }), ...(warnings.length && { notes: warnings }) };
 }
 
 /** For every hard cut, the output frames that lie between the two source pictures around it. */
@@ -230,8 +242,8 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
   if (!['vector', 'hybrid', 'rife'].includes(mode)) throw new Error(`unknown mode "${mode}"; use vector, hybrid or rife`);
   const out = resolve(output || join(ROOT, 'output', `video-${Date.now()}.mp4`));
   if (!out.toLowerCase().endsWith('.mp4')) throw new Error('output must end in .mp4');
-  refuseFolder(out);
-  await mkdir(dirname(out), { recursive: true });
+  if (!(crf >= 0 && crf <= 51)) throw new Error('crf must be 0 to 51: 18 looks like the original, higher numbers make smaller files');
+  await prepare(out);
   await cleanStale(dirname(out));
   await checkDisk(dirname(out));
   const tmp = join(dirname(out), tempName('mp4'));

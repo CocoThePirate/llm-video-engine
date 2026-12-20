@@ -19,6 +19,7 @@ const parse = (s) => {
 
 const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
 
+// Every server has a preview picture of its own, so two Claude sessions do not see each other's.
 const tidy = (dir = join(ROOT, 'output')) => cleanStale(dir).catch(() => {});
 
 // Each job runs in its own process: a crash in native rendering code becomes an error reply
@@ -67,7 +68,7 @@ server.registerTool('create_video', {
   description: 'Render a sparse vector keyframe scene to a smooth MP4 locally. Returns the file path, render metrics and, if something looks wrong, notes: fix the scene and render again unless the effect is intended.',
   inputSchema: {
     scene,
-    output: z.string().optional().describe('Output .mp4 path. A bare file name is saved in the engine output folder.'),
+    output: z.string().optional().describe('Output .mp4 path. A bare file name is saved in the engine output folder and replaces a video of that name there; elsewhere existing files are refused.'),
     mode: z.enum(['vector', 'hybrid', 'rife']).optional().describe('vector (default): exact and fastest. hybrid: RIFE doubles the frame rate. rife: experimental, ghosts on large motion.'),
   },
 }, tool(({ scene: s, output, mode }, signal) => job('render', parse(s), { output: safeOutput(output), mode }, signal)));
@@ -76,7 +77,7 @@ server.registerTool('preview_video', {
   title: 'Preview scene',
   description: 'Quickly render a few moments of a scene into one small JPEG contact sheet to check composition. Returns the image path and notes about problems such as unreadable or cut off text.',
   inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments, or 1 to 2 from each scene.') },
-}, tool(({ scene: s, times }, signal) => job('preview', parse(s), { times }, signal)));
+}, tool(({ scene: s, times }, signal) => job('preview', parse(s), { times, output: join(ROOT, 'output', `preview-mcp-${process.pid}.jpg`) }, signal)));
 
 await tidy();
 await server.connect(new StdioServerTransport());
