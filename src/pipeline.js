@@ -31,7 +31,7 @@ export function run(cmd, args, { timeout = 600_000, cwd, feed, withStderr, signa
     signal?.addEventListener('abort', cancel);
     child.stdout.on('data', (d) => { out = (out + d).slice(-20_000); });
     child.stderr.on('data', (d) => { err = (err + d).slice(-4_000); });
-    child.on('error', (e) => { finish(); fail(new Error(`could not start ${cmd}: ${e.message}`)); });
+    child.on('error', (e) => { finish(); fail(new Error(e.code === 'ENOENT' && [FFMPEG, FFPROBE].includes(cmd) ? `${cmd} was not found. Install ffmpeg (https://ffmpeg.org), or set FFMPEG_PATH and FFPROBE_PATH to the full paths, then restart the app that runs this server.` : `could not start ${cmd}: ${e.message}`)); });
     child.on('close', async (code) => {
       finish();
       const fedError = await fed.then(() => null, (e) => e);

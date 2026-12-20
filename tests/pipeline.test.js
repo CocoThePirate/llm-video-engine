@@ -208,3 +208,11 @@ test('a render longer than the client timeout finishes, because progress keeps i
     assert.ok(beats >= 1);
   } finally { await client.close(); }
 });
+
+test('a missing ffmpeg is explained', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const file = join(dir, 'noffmpeg.json');
+  writeFileSync(file, JSON.stringify(scene));
+  assert.throws(() => execFileSync(process.execPath, [join(ROOT, 'src', 'cli.js'), 'render', file, '-o', join(dir, 'none.mp4')], { env: { ...process.env, FFMPEG_PATH: 'no-such-ffmpeg' }, stdio: 'pipe', timeout: 30_000 }), (e) => /Install ffmpeg/.test(e.stderr.toString()));
+  assert.deepEqual(readdirSync(dir).filter((f) => /none|^\.lve/.test(f)), []);
+});
