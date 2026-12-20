@@ -7,7 +7,7 @@ import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, parseFly, planFall, planFly } from './physics.js';
 import { checkAudio } from './audio.js';
 
-export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'cap', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'fly', 'rep', 'along', 'p', 'turn', 'spin', 'trail'];
+export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'cap', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'fly', 'rep', 'along', 'p', 'turn', 'spin', 'trail', 'clip'];
 export const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
@@ -46,7 +46,7 @@ export class SceneError extends Error {
 }
 
 // What other formats call these properties.
-const ALSO = { opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', strokeLinecap: 'cap', 'stroke-linecap': 'cap', linecap: 'cap', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
+const ALSO = { mask: 'clip', clipPath: 'clip', 'clip-path': 'clip', overflow: 'clip', opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', strokeLinecap: 'cap', 'stroke-linecap': 'cap', linecap: 'cap', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
 function nearest(word, options) {
   if (Object.hasOwn(ALSO, word) && [...options].includes(ALSO[word])) return ` (did you mean "${ALSO[word]}"?)`;
   const dist = (a, b) => {
@@ -89,7 +89,7 @@ function badValue(p, v) {
   if (p === 'font') return Object.hasOwn(FONTS, v) ? undefined : `must be ${Object.keys(FONTS).join(', ')}`;
   if (p === 'cap') return ['round', 'flat'].includes(v) ? undefined : 'must be round or flat';
   if (p === 'anchor') return ['l', 'c', 'r'].includes(v) ? undefined : 'must be l, c or r';
-  if (['d', 'along', 'ref', 'id', 'in', 'out', 'split'].includes(p)) return typeof v === 'string' ? undefined : 'must be a string';
+  if (['d', 'clip', 'along', 'ref', 'id', 'in', 'out', 'split'].includes(p)) return typeof v === 'string' ? undefined : 'must be a string';
   return undefined;
 }
 
@@ -144,10 +144,10 @@ function compileElement(spec, where, ctx) {
   }
   for (const p of REQUIRED[type]) if (spec[p] === undefined && !Object.values(spec.k || {}).some((c) => c?.[p] !== undefined)) problems.push(`${name}: ${type} needs "${p}"`);
   const tracks = buildTracks(spec, spec.k, name, problems, allowed);
-  if (type === 'path') {
-    for (const d of [spec.d, ...Object.values(spec.k || {}).map((c) => c?.d)]) {
+  for (const key of type === 'path' ? ['d', 'clip'] : ['clip']) {
+    for (const d of [spec[key], ...Object.values(spec.k || {}).map((c) => c?.[key])]) {
       if (d === undefined) continue;
-      try { if (tooFar(parsePath(String(d)))) problems.push(`${name}.d: numbers must be within ${FAR} of 0`); } catch (err) { problems.push(`${name}.d: ${err.message}`); }
+      try { if (tooFar(parsePath(String(d)))) problems.push(`${name}.${key}: numbers must be within ${FAR} of 0`); } catch (err) { problems.push(`${name}.${key}: ${err.message}`); }
     }
   }
   if (spec.along !== undefined) try { pointAt(String(spec.along), 0); if (tooFar(parsePath(String(spec.along)))) problems.push(`${name}.along: numbers must be within ${FAR} of 0`); } catch (err) { problems.push(`${name}.along: ${err.message}`); }
@@ -543,6 +543,10 @@ function tracePath(d) {
  * start; given a falling body, those that do not belong to it are left out.
  */
 function bounds(node, p, m, body) {
+  const b = fullBounds(node, p, m, body);
+  return b && p.clip !== undefined ? meet(b, mapBox(clipOf(p).box, m)) : b;
+}
+function fullBounds(node, p, m, body) {
   const { type } = node;
   if (node.children) {
     return node.children.reduce((b, c, i) => {
@@ -709,6 +713,26 @@ function place(x, y, rot, skew, sx, sy, px, py) {
 }
 const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
 const union = (a, b) => (a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b);
+/** What two boxes have in common, or undefined when they do not meet. */
+const meet = (a, b) => { const c = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]; return c[2] - c[0] > 1e-6 && c[3] - c[1] > 1e-6 ? c : undefined; };
+/** The shape that `clip` cuts with, in the element's own coordinates. */
+function clipOf(p) {
+  const subs = typeof p.clip === 'string' ? parsePath(p.clip) : p.clip.subs;
+  return { d: toD(subs), box: pointsOf('path', { d: { subs } }).reduce((b, [x, y]) => union(b, [x, y, x, y]), undefined) ?? [0, 0, 0, 0] };
+}
+/** An element and, when it is only the wrapper of a copy, what is in it. */
+const named = (n) => (n.rep ? [n, ...named(n.children[0])] : [n]);
+/** Texts inside a clip: those outside it are not there, and those it cuts are neither judged as a whole nor beyond its edge. */
+function clipTexts(canvas, from, box) {
+  if (!canvas.texts) return;
+  const kept = canvas.texts.splice(from).filter((x) => {
+    const inside = meet(x.box, box); if (!inside) return false;
+    const over = Math.max(box[0] - x.box[0], box[1] - x.box[1], x.box[2] - box[2], x.box[3] - box[3]);
+    if (over > 2) { x.whole = false; x.cut = { over: Math.max(over, x.cut?.over ?? 0), at: [x.box[0] - box[0], x.box[1] - box[1]] }; }
+    x.box = inside; return true;
+  });
+  canvas.texts.push(...kept);
+}
 function mapBox(b, m) {
   const xs = [], ys = [];
   for (const x of [b[0], b[2]]) for (const y of [b[1], b[3]]) { xs.push(m[0] * x + m[2] * y + m[4]); ys.push(m[1] * x + m[3] * y + m[5]); }
@@ -1045,7 +1069,7 @@ function shortBackdrops(scene) {
 
 function audit(scene) {
   // Looks are at most 0.13 s apart up to 40 s, so a note does not depend on how long the rest of the video is.
-  const { W, H, dur } = scene, samples = Math.max(60, Math.ceil(Math.min(300, dur * 7.5, 60_000 / scene.shapes))), clipped = new Map(), overlaps = new Map(), seen = new Set();
+  const { W, H, dur } = scene, samples = Math.max(60, Math.ceil(Math.min(300, dur * 7.5, 60_000 / scene.shapes))), clipped = new Map(), overlaps = new Map(), cutting = new Map(), seen = new Set();
   // A title "Pulse One" and the same words on the watch below it: then the place in the scene tells which is meant.
   const symbol = (x) => !/[\p{L}\p{N}]{2}/u.test(x.text);
   const short = (x) => (x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24), places = new Map();
@@ -1055,6 +1079,10 @@ function audit(scene) {
     canvas.texts = []; canvas.alpha = 1; canvas.seen = seen;
     renderSvg(scene, (dur * (i + 0.5)) / samples, 1, canvas);
     const texts = canvas.texts.filter((x) => x.alpha > 0.6);
+    for (const x of texts) {
+      const c = cutting.get(x.node) ?? { x, still: true, over: 0, at: x.cut?.at };
+      c.still &&= Boolean(x.cut) && Math.hypot(x.cut.at[0] - c.at[0], x.cut.at[1] - c.at[1]) < 3; c.over = Math.max(c.over, x.cut?.over ?? 0); cutting.set(x.node, c);
+    }
     for (const x of texts) {
       for (const words of [short(x), x.text.slice(0, 24)]) places.set(words, (places.get(words) ?? new Set()).add(x.node.where));
       if (x.box[2] < 0 || x.box[3] < 0 || x.box[0] > W || x.box[1] > H) continue; // waiting off stage is fine
@@ -1095,6 +1123,8 @@ function audit(scene) {
   })).filter(Boolean).length >= cut / 2;
   for (const { seen: n, cut, worst, x, fits, looks } of clipped.values()) if (cut >= n / 2) fits && gliding(looks, cut) ? passed.push(name(x)) : out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
   if (passed.length) out.push(`${passed.length > 1 ? 'texts' : 'text'} ${passed.slice(0, 6).join(', ')} ${passed.length > 6 ? `and ${passed.length - 6} more ` : ''}${passed.length > 1 ? 'are' : 'is'} cut off by the frame edge most of the time, because the camera is moving past; let it arrive first and rest there (key the same x and y twice), or show the text later`);
+  // A list that scrolls is cut by its window now and then. Text that stands still and is always cut was not meant to be.
+  for (const { x, still, over } of cutting.values()) if (still) out.push(`text ${name(x)} is cut off by the "clip" around it, by ${Math.round(over)}px; make the clip larger or the text smaller`);
   // Copies made by rep or use share one original, which counts as shown when any copy is. Children
   // are only listed when their parent shows, because otherwise the parent is the thing to fix.
   const shown = new Map(), visited = new Set();
@@ -1229,7 +1259,7 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, p
   if (p.o <= 0.001 || Math.abs(sx) < 1e-4 || Math.abs(sy) < 1e-4) return null;
   const cam = camera?.(p.depth), own = matrixOf(p);
   const local = cam ? mul(cam.m, own) : own, full = mul(parent, local);
-  const shadows = defs.shadows;
+  const shadows = defs.shadows, clip = p.clip === undefined ? undefined : clipOf(p), firstText = canvas.texts?.length;
   let inner, box;
   if (node.children) {
     inner = '';
@@ -1240,7 +1270,12 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, p
     const { part, loose, eye } = canvas, moved = node.camera && cameraFor(node.camera, lt);
     if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; if (node.loose) canvas.loose = node; canvas.eye = cam?.m ?? eye; }
     const before = node.length ? undefined : pastOf(node, past, lead); // a scene that slides in leaves no tails
-    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach, before); if (r) { inner += r.svg; box = union(box, r.box); } }
+    for (const c of node.children) {
+      const fresh = clip && canvas.seen && named(c).filter((n) => !canvas.seen.has(n)), texts = canvas.texts?.length, r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach, before);
+      if (!r) continue;
+      if (clip && !meet(r.box, clip.box)) { for (const n of fresh ?? []) canvas.seen.delete(n); if (canvas.texts) canvas.texts.length = texts; continue; }
+      inner += r.svg; box = union(box, r.box);
+    }
     canvas.alpha = alpha; canvas.part = part; canvas.loose = loose; canvas.eye = eye;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
@@ -1266,6 +1301,11 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, p
     inner = node.pieces ? renderPieces(node, p, lt, defs, full, canvas, pad) : shape(node.type, p, defs);
   }
   if (!inner) return null;
+  if (clip) {
+    clipTexts(canvas, firstText, mapBox(clip.box, full));
+    if (!(box = meet(box, clip.box))) return null;
+    inner = `<g clip-path="${defs.add(`<clipPath id="ID"><path d="${clip.d}"/></clipPath>`)}">${inner}</g>`; // inside the glow and shadow, which then follow the cut shape
+  }
   box = grow(box, effectReach(p));
   if (!onScreen(box, full, canvas, pad)) return null;
   if (canvas.seen && onScreen(box, full, canvas)) canvas.seen.add(node);

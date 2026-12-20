@@ -41,11 +41,16 @@ function ellipse(rx, ry) {
 }
 
 // Shorthands cost a handful of tokens where path data costs dozens.
-const TAKES = { circle: [1, 1], ellipse: [2, 2], rect: [1, 2], ngon: [2, 2], star: [2, 3], heart: [1, 1] };
+const TAKES = { circle: [1, 1], ellipse: [2, 2], rect: [1, 3], ngon: [2, 2], star: [2, 3], heart: [1, 1] };
 const SHAPES = {
   circle: (r) => ellipse(r, r),
   ellipse: (w, h) => ellipse(w / 2, h / 2),
-  rect: (w, h = w) => polyPath([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]),
+  rect: (w, h = w, corner = 0) => {
+    const x = w / 2, y = h / 2, r = Math.min(Math.abs(corner), Math.abs(x), Math.abs(y));
+    if (!(r > 0)) return polyPath([[-x, -y], [x, -y], [x, y], [-x, y]]);
+    const arc = (to) => `A${r} ${r} 0 0 1 ${to}`, [a, b] = [Math.abs(x), Math.abs(y)];
+    return parsePath(`M${r - a} ${-b}H${a - r}${arc(`${a} ${r - b}`)}V${b - r}${arc(`${a - r} ${b}`)}H${r - a}${arc(`${-a} ${b - r}`)}V${r - b}${arc(`${r - a} ${-b}`)}Z`);
+  },
   ngon: (n, r) => ngon(n, r),
   star: (n, r, r2 = r * 0.45) => ngon(n, r, r2),
   heart: (r) => parsePath(
@@ -65,7 +70,7 @@ export function parsePath(d) {
     if (!Object.hasOwn(SHAPES, named[1])) throw new Error(`unknown shape "${named[1]}" (use ${SHAPE_NAMES.join(', ')} or SVG path data)`);
     const nums = named[2].split(/[\s,]+/).filter(Boolean).map(Number), [least, most] = TAKES[named[1]];
     if (nums.some((n) => !Number.isFinite(n))) throw new Error(`bad numbers in shape "${d}"`);
-    if (nums.length < least || nums.length > most) throw new Error(`"${named[1]}" needs ${least === most ? least : `${least} or ${most}`} number${most > 1 ? 's' : ''}, got "${d.slice(0, 40)}"`);
+    if (nums.length < least || nums.length > most) throw new Error(`"${named[1]}" needs ${least === most ? least : `${least} ${most - least > 1 ? 'to' : 'or'} ${most}`} number${most > 1 ? 's' : ''}, got "${d.slice(0, 40)}"`);
     if (['ngon', 'star'].includes(named[1]) && !(Number.isInteger(nums[0]) && nums[0] >= 2 && nums[0] <= 500)) throw new Error(`"${named[1]}" needs a whole number of points from 2 to 500, got ${nums[0]}`);
     out = SHAPES[named[1]](...nums);
   } else out = parseSvgPath(d);

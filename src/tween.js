@@ -132,7 +132,7 @@ function matchPoints(a, b) {
 
 function mixValue(name, a, b, t) {
   if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * t;
-  if (name === 'd') return { subs: morph(a, b, Math.min(1, Math.max(0, t))) };
+  if (name === 'd' || name === 'clip') return { subs: morph(a, b, Math.min(1, Math.max(0, t))) };
   if (PAINT.has(name)) return mixPaint(a, b, t);
   if (LISTS.has(name)) return mixList(name, a, b, t);
   if (name === 'pts' && a.length !== b.length) { if (t >= 1) return b; [a, b] = matchPoints(a, b); }
