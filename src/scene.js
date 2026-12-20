@@ -1,27 +1,27 @@
 // Scene compiler: validates the compact JSON spec and turns any time t into an SVG string.
 import { makeTrack, EASES } from './tween.js';
-import { parsePath, pathLength, toD } from './path.js';
+import { parsePath, pathLength, pointAt, toD } from './path.js';
 import { esc, fontAttrs, layoutPieces, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
 import { checkAudio } from './audio.js';
 
-const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall'];
+const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'rep', 'along', 'p', 'turn'];
 const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
   rect: ['w', 'h', 'cr'],
   path: ['d'],
   line: ['pts', 'closed'],
-  text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic', 'wrap', 'split', 'stagger'],
+  text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic', 'wrap', 'split', 'stagger', 'n'],
   group: ['el'],
   use: ['ref'],
 };
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
 const ALL_PROPS = new Set([...COMMON, ...Object.values(TYPES).flat()]);
-const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'fall', 'in', 'out', 'wrap', 'split', 'stagger']);
+const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'fall', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
-const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger']);
+const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n']);
 const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120 };
 
@@ -95,6 +95,7 @@ function compileElement(spec, where, ctx) {
       try { parsePath(String(d)); } catch (err) { problems.push(`${name}.d: ${err.message}`); }
     }
   }
+  if (spec.along !== undefined) try { pointAt(String(spec.along), 0); } catch (err) { problems.push(`${name}.along: ${err.message}`); }
   const node = { type, spec, tracks, osc: Object.entries(spec.osc || {}) };
   if (spec.in !== undefined) node.enter = parsePreset(spec.in, `${name}.in`, problems);
   if (spec.out !== undefined) node.exit = parsePreset(spec.out, `${name}.out`, problems);
@@ -107,7 +108,7 @@ function compileElement(spec, where, ctx) {
   }
   if (spec.split !== undefined && !['char', 'word'].includes(spec.split)) problems.push(`${name}.split must be "char" or "word"`);
   const unit = spec.split ?? (node.enter?.name === 'type' ? 'char' : undefined);
-  if (type === 'text' && unit && typeof spec.text === 'string' && !tracks.text) {
+  if (type === 'text' && unit && !COUNTER.test(spec.text) && typeof spec.text === 'string' && !tracks.text) {
     node.size0 = tracks.size ? tracks.size(0) : spec.size ?? DEFAULTS.size;
     node.pieces = layoutPieces(spec.text, { ...DEFAULTS, ...spec, size: node.size0 }, unit);
     // Typing spreads the characters over the preset's duration; other presets overlap.
@@ -124,7 +125,31 @@ function compileElement(spec, where, ctx) {
 
 function compileList(list, where, ctx) {
   if (!Array.isArray(list)) { ctx.problems.push(`${where} must be an array`); return []; }
-  return list.map((s, i) => compileElement(s, `${where}[${i}]`, ctx)).filter(Boolean);
+  return list.flatMap((s, i) => {
+    const node = compileElement(s, `${where}[${i}]`, ctx);
+    return !node ? [] : s.rep === undefined ? [node] : repeat(node, s.rep, `${where}[${i}].rep`, ctx);
+  });
+}
+
+const REP = ['n', 'x', 'y', 'cols', 'rot', 's', 'at', 'jit'];
+/** Wrap copies of a node in groups that shift, turn, scale and delay each one. */
+function repeat(node, rep, where, ctx) {
+  const { n, x = 0, y = 0, cols, rot = 0, s = 1, at = 0, jit = [] } = rep || {};
+  const bad = Object.keys(rep || {}).find((k) => !REP.includes(k));
+  if (bad) ctx.problems.push(`${where}: unknown property "${bad}"; use ${REP.join(', ')}`);
+  if (!Number.isInteger(n) || n < 1 || n > 500 || ![x, y, rot, s, at].every(Number.isFinite) || (cols !== undefined && !(cols >= 1)) || !Array.isArray(jit) || !jit.every(Number.isFinite)) {
+    ctx.problems.push(`${where} needs n (1 to 500) and numbers, e.g. {"n":5,"x":120,"at":0.1}`);
+    return [];
+  }
+  // Scattered but repeatable: the same scene always renders the same way.
+  const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + salt * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
+  return Array.from({ length: n }, (_, i) => {
+    const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
+    return {
+      type: 'group', tracks: {}, osc: [], children: [node],
+      spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: row * y + (jit[1] || 0) * rand(i, 2) },
+    };
+  });
 }
 
 export function compileScene(input) {
@@ -165,14 +190,27 @@ export function compileScene(input) {
   return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, warnings: findClippedText(scene), svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
+// "{n}" shows the animated number n; "{n:1}" keeps one decimal.
+const COUNTER = /\{n(?::(\d))?\}/;
+function formatText(p) {
+  return String(p.text).replace(new RegExp(COUNTER, 'g'), (_, digits = 0) => (p.n ?? 0).toLocaleString('en-US', { minimumFractionDigits: Number(digits), maximumFractionDigits: Number(digits) }));
+}
+
 function propsAt(node, t) {
   const p = { ...DEFAULTS, ...node.spec };
+  for (const name in p) if (p[name] === undefined) p[name] = DEFAULTS[name];
   for (const name in node.tracks) p[name] = node.tracks[name](t);
   for (const [name, [amp, period, phase = 0, from = -Infinity, to = Infinity]] of node.osc) {
     // Fade in and out of the window over a quarter second, so a walk cycle settles instead of snapping.
     const gate = Math.min(1, Math.max(0, (t - from) / 0.25), Math.max(0, (to - t) / 0.25));
     if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * t) / period + phase * 2 * Math.PI);
   }
+  if (p.along) {
+    const q = pointAt(p.along, p.p ?? 0);
+    p.x += q.x; p.y += q.y;
+    if (p.turn) p.rot += q.angle;
+  }
+  if (node.type === 'text') p.text = formatText(p);
   if (node.fall) {
     const f = node.fall(t);
     p.sx *= f.sx; p.sy *= f.sy;

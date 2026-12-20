@@ -34,6 +34,12 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 
 **Gravity:** `"fall":{"floor":600,"bounce":0.7}` drops an element from its `y` at time 0 and bounces it on the floor line, with squash and stretch. Optional `g` 2400, `squash` 0.3. Use `at` to delay the drop and a parent group to move it sideways.
 
+**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies, each shifted by `x`/`y` and delayed by `at` seconds. Also `cols` for a grid, `rot` and `s` per copy, `jit` [x,y] random scatter. Use it for rain, crowds, trees, stars.
+
+**Counters:** text `"{n} sold"` with `"n":0,"k":{"2":{"n":1200}}` counts up and adds commas; `{n:1}` shows one decimal.
+
+**Follow a path:** `"along":"M100 500Q640 100 1180 500"` with `p` keyed 0 to 1; `"turn":true` faces the direction of travel.
+
 **Time helpers:** `at` delays an element's whole timeline, `loop` repeats it every n seconds, `show` [from,to] limits visibility, `osc` {"rot":[amplitude,period,phase,from,to]} adds a sway (last three optional).
 
 **Camera:** `"cam":{"k":{"0":{"x":640},"5":{"x":1200,"s":1.3}}}`. `x y` is the point at screen centre, `s` zoom. Per element, `depth` 1 moves with the world, 0.3 is distant scenery, 0 is pinned to the screen (titles).

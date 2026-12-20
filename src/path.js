@@ -195,6 +195,23 @@ export function pathLength(subs) {
   return total;
 }
 
+const walkCache = new Map();
+/** Point and heading at a fraction p (0 to 1) of a path's length. */
+export function pointAt(d, p) {
+  let w = walkCache.get(d);
+  if (!w) {
+    const pts = parsePath(d).flatMap((s) => flatten(s, 32)), len = [0];
+    for (let i = 1; i < pts.length; i++) len.push(len[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    if (walkCache.size > 200) walkCache.clear();
+    walkCache.set(d, (w = { pts, len }));
+  }
+  const { pts, len } = w, target = Math.min(1, Math.max(0, p)) * len[len.length - 1];
+  let lo = 1, hi = len.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (len[mid] < target) lo = mid + 1; else hi = mid; }
+  const a = pts[lo - 1], b = pts[lo], f = (target - len[lo - 1]) / (len[lo] - len[lo - 1] || 1);
+  return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, angle: (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI };
+}
+
 const centre = (p) => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
 const area = (p) => p.reduce((s, q, i) => { const r = p[(i + 1) % p.length]; return s + q[0] * r[1] - r[0] * q[1]; }, 0);
 
