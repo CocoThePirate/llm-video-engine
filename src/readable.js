@@ -3,10 +3,19 @@
 import { Resvg } from '@resvg/resvg-js';
 import { fontsFor, outlineText } from './fonts.js';
 import { lightGlows } from './glow.js';
+import { oklab } from './tween.js';
 
 const SIDE = 960, MOMENTS = 8, SAMPLES = 24;
 const light = Array.from({ length: 256 }, (_, v) => (v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4));
 const luminance = (px, i) => 0.2126 * light[px[i]] + 0.7152 * light[px[i + 1]] + 0.0722 * light[px[i + 2]];
+
+/** Whether letters stand out: by brightness, or else by a clearly different hue, as yellow on white does. */
+function standsOut(a, b, i) {
+  const p = luminance(a, i), q = luminance(b, i);
+  if ((Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05) >= 1.6) return true;
+  const u = oklab([a[i] / 255, a[i + 1] / 255, a[i + 2] / 255]), v = oklab([b[i] / 255, b[i + 1] / 255, b[i + 2] / 255]);
+  return Math.hypot(u[1] - v[1], u[2] - v[2]) > 0.12;
+}
 
 async function draw(source) {
   const svg = lightGlows(outlineText(source)), pixels = new Resvg(svg, { font: fontsFor(svg) }).render().pixels;
@@ -49,8 +58,7 @@ export async function hardToRead(scene) {
           if (x.colour && apart <= 4 && [0, 1, 2].some((c) => Math.abs(seen[i + c] - x.colour[c] * 255) > 60)) cells.covered = (cells.covered ?? 0) + 1;
         }
         // An outline, glow or shadow around the letters makes them readable too.
-        const a = luminance(seen, i), b = luminance(behind, i);
-        if (apart >= 80 || (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 1.5) cell.clear++;
+        if (apart > 4 && standsOut(seen, behind, i)) cell.clear++;
         cells.set(id, cell);
       }
       let ink = 0, lost = 0;

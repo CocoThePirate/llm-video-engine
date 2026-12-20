@@ -21,6 +21,13 @@ test('a pie made of copies shows each share at its true size', async () => {
   assert.deepEqual(shares, { 255: 36, 128: 18, 64: 18 });
 });
 
+test('a closed line can be filled, and mirrored groups face the other way', async () => {
+  const shape = { t: 'line', pts: [[-100, 80], [100, 80], [0, -80]], closed: true, stroke: '#fff', fill: '#ff0000', x: 320, y: 180 };
+  assert.equal((await pixels(shape))(320, 200), 255);
+  const nose = (sx) => pixels({ t: 'group', x: 320, y: 180, sx, el: [{ t: 'circle', r: 10, x: 100, fill: '#fff' }] });
+  assert.deepEqual([(await nose(1))(420, 180), (await nose(1))(220, 180), (await nose(-1))(420, 180), (await nose(-1))(220, 180)], [255, 0, 0, 255]);
+});
+
 test('other words for line ends are answered clearly', () => {
   const make = (more) => compileScene({ dur: 1, el: [{ t: 'line', pts: [[0, 0], [9, 9]], ...more }] });
   assert.throws(() => make({ cap: 'butt' }), /cap must be round or flat/);
