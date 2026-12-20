@@ -17,11 +17,11 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 |---|---|
 | circle | `r` |
 | ellipse | `w h` |
-| rect | `w h`, `cr` corner radius |
+| rect | `w h`, `cr` corner radius, `base` y of the bottom edge instead of `y` (chart bars) |
 | line | `pts` [[x,y],...], `closed` |
 | path | `d`: SVG path data or a shorthand: `circle 80`, `ellipse 90 50`, `rect 200 100`, `ngon 6 80`, `star 5 100 45`, `heart 90`. Keying `d` morphs between any two shapes |
 | text | `text` (`\n` for lines), `size`, `weight`, `font` sans/serif/mono/display, `anchor` l/c/r, `ls`, `italic`, `wrap` max width in px, `split` char/word with `stagger` seconds |
-| group | `el` children, positioned relative to the group |
+| group | `el` children, positioned relative to the group. `fill` and `stroke` apply to children that set neither |
 | use | `ref` a name in `defs`; `"defs":{"tree":[elements]}` |
 
 **All elements:** `id` (keep it stable), `x y`, `s` scale, `sx sy`, `rot` degrees, `skew`, `px py` pivot for `rot` and `s`, in the element's own coordinates (default 0 0, its centre; a 100px tall bar has its base at `"py":50`), `spin` degrees per second, `o` opacity, `fill`, `stroke`, `sw` stroke width, `dash` "12 8", `trim` 0-1 draws a line or path on, `blur`, `shadow` "dx dy blur color", `glow` "size color" (any shape, text or group).
@@ -34,12 +34,19 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 
 **Gravity:** `"fall":{"floor":600,"bounce":0.7}` drops an element from its `y` at time 0 and bounces it on the floor line, with squash and stretch. Optional `g` 2400, `squash` 0.3. Use `at` to delay the drop and a parent group to move it sideways.
 
-**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies, each shifted by `x`/`y` and delayed by `at` seconds. Also `cols` for a grid, `rot` and `s` per copy, `jit` [x,y] random scatter. Use it for rain, crowds, trees, stars.
+**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies, each shifted by `x`/`y` and delayed by `at` seconds. Also `cols` for a grid, `rot` and `s` per copy, `jit` [x,y] random scatter. Use it for rain, crowds, trees, stars. `jit` is plus or minus px and stable between renders; a third value randomises the start by up to that many seconds. Steady rain: `{"t":"line","pts":[[0,0],[0,16]],"x":640,"y":200,"loop":0.8,"k":{"0":{"y":200},"0.8":{"y":600,"e":"in"}},"rep":{"n":50,"jit":[500,0,0.8]}}`.
+
+**Copies with different values:** `rep.vals` lists one value per copy, so a whole chart takes three elements:
+```json
+{"t":"rect","x":240,"base":600,"w":110,"cr":8,"in":"grow 0.3","rep":{"x":200,"at":0.15,"vals":{"h":[120,180,300],"fill":["#79c","#79c","#fb0"]}}},
+{"t":"text","x":240,"size":32,"in":"fade 0.7","rep":{"x":200,"at":0.15,"vals":{"text":[12,18,30],"y":[450,390,270]}}},
+{"t":"text","x":240,"y":640,"size":28,"rep":{"x":200,"vals":{"text":["Mon","Tue","Wed"]}}}
+```
 
 **Counters:** text `"{n} sold"` with `"n":0,"k":{"2":{"n":1200}}` counts up and adds commas; `{n:1}` shows one decimal.
 
 **Follow a path:** `"along":"M100 500Q640 100 1180 500"` with `p` keyed 0 to 1; `"turn":true` faces the direction of travel.
 
-**Time helpers** work on every element, including `use` and `group`: `at` delays its whole timeline (keys, `in`, `out`, `fall`, children), `loop` then repeats that timeline every n seconds, `show` [from,to] limits visibility, `osc` {"rot":[amplitude,period,phase,from,to]} adds a sway (last three optional).
+**Time helpers** work on every element, including `use` and `group`: `at` delays its whole timeline (keys, `in`, `out`, `fall`, children), `loop` then repeats that timeline every n seconds. Key times count from `at` (and from the parent's `at`), so keep them shorter than `loop`. `show` [from,to] limits visibility and ignores the element's own `at`, `osc` {"rot":[amplitude,period,phase,from,to]} adds a sway (last three optional; times in seconds).
 
-**Camera:** `"cam":{"k":{"0":{"x":640},"5":{"x":1200,"s":1.3}}}`. `x y` is the point at screen centre, `s` zoom. `"follow":"earth"` keeps an element centred, even inside moving groups; key `f` from 0 to 1 to glide onto it: `"cam":{"follow":"earth","k":{"5":{"f":0,"s":1},"7":{"f":1,"s":3}}}`. Per element, `depth` 1 moves with the world, 0.3 is distant scenery, 0 is pinned to the screen (titles).
+**Camera** starts at the centre with zoom 1: `"cam":{"k":{"0":{"x":640},"5":{"x":1200,"s":1.3}}}`. `x y` is the point at screen centre, `s` zoom. `"follow":"earth"` keeps an element centred, even inside moving groups; key `f` from 0 to 1 to glide onto it: `"cam":{"follow":"earth","k":{"5":{"f":0,"s":1},"7":{"f":1,"s":3}}}`. Per element, `depth` 1 moves with the world, 0.3 is distant scenery, 0 is pinned to the screen (titles).

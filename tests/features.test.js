@@ -140,3 +140,36 @@ test('scattered copies only warn when none of them show; bad anchors and camera 
   assert.throws(() => svg({ t: 'text', text: 'a', anchor: 'start' }, 0), /anchor must be l, c or r/);
   assert.throws(() => svg(dot, 0, { cam: { osc: { x: 5 } } }), /cam\.osc\.x must be/);
 });
+
+test('camera follow stays off until its first key says otherwise', () => {
+  const el = { ...dot, id: 'earth', x: 900, y: 360 }, cam = { follow: 'earth', k: { 2: { f: 0, s: 1 }, 3: { f: 1, s: 2 } } };
+  for (const t of [0, 1, 2]) assert.match(svg(el, t, { cam }), /<g transform="translate\(900 360\)"/);
+  assert.match(svg(el, 3, { cam }), /translate\(-900 -360\)/);
+});
+
+test('rep.vals gives each copy its own values, and base keeps bars on the line', () => {
+  const bars = svg({ t: 'rect', w: 50, x: 100, base: 600, rep: { x: 100, vals: { h: [100, 200], fill: ['#ff0000', '#00ff00'] } } }, 0);
+  assert.match(bars, /translate\(100 0\)"><g transform="translate\(100 500\)"><rect[^>]*height="200"[^>]*fill="#00ff00"/);
+  assert.match(bars, /translate\(100 550\)"><rect[^>]*height="100"[^>]*fill="#ff0000"/);
+  for (const vals of [{ h: [1, 2], w: [1] }, [], { h: 5 }, { id: ['a', 'b'] }]) assert.throws(() => svg({ t: 'rect', w: 1, h: 1, rep: { vals } }, 0), /rep\.vals needs/);
+});
+
+test('group colours reach children without their own, but never fill lines', () => {
+  const s = svg({ t: 'group', x: 99, y: 99, fill: '#112233', k: { 1: { fill: '#445566' } }, el: [{ t: 'circle', r: 5 }, { t: 'circle', r: 5, fill: '#abcdef' }, { t: 'line', pts: [[0, 0], [9, 9]] }, { t: 'path', d: 'M0 0L9 9', stroke: '#fff' }] }, 1);
+  assert.equal(s.split('fill="#445566"').length - 1, 1);
+  assert.equal(s.split('fill="none"').length - 1, 2);
+  assert.match(s, /fill="#abcdef"/);
+});
+
+test('keys that a loop can never reach are pointed out', () => {
+  const warn = (extra) => compileScene({ dur: 4, el: [{ ...dot, x: 99, y: 99, ...extra }] }).warnings.join();
+  assert.match(warn({ loop: 1, k: { 2: { y: 5 }, 3: { y: 50 } } }), /"d" loops every 1s, so its keys after that never play/);
+  assert.equal(warn({ loop: 1, at: 2, k: { 0: { y: 50 }, 1: { y: 90 } } }), '');
+});
+
+test('every JSON example in the guide is valid', async () => {
+  const { readFileSync } = await import('node:fs');
+  const blocks = [...readFileSync(new URL('../SCENE.md', import.meta.url), 'utf8').matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]);
+  assert.ok(blocks.length >= 2);
+  for (const b of blocks) { const v = JSON.parse(b.trim().startsWith('{"dur"') ? b : `[${b}]`); assert.deepEqual(compileScene(Array.isArray(v) ? { dur: 4, el: v } : v).warnings, []); }
+});

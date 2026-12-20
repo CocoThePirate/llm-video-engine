@@ -49,6 +49,21 @@ async function checkDisk(dir) {
   if (s.bavail * s.bsize < MIN_FREE_BYTES) throw new Error(`less than ${MIN_FREE_BYTES / 1e9} GB free on the output drive; refusing to render`);
 }
 
+/**
+ * Remove what a killed render left behind. Names carry the process id, and only files in our own
+ * naming pattern whose process has ended are touched, so renders in progress are safe.
+ */
+export async function cleanStale(outDir, workDir = join(ROOT, 'interpolated')) {
+  const ended = (pid) => { try { process.kill(Number(pid), 0); return false; } catch (err) { return err.code === 'ESRCH'; } };
+  for (const [dir, pattern] of [[outDir, /\.(\d+)\.part\.(?:mp4|wav)$/], [workDir, /^job-(\d+)-/]]) {
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      const pid = pattern.exec(name)?.[1];
+      if (pid && ended(pid)) await rm(join(dir, name), { recursive: true, force: true });
+    }
+  }
+}
+
 let rifeCache;
 export function findRife() {
   if (process.env.RIFE_PATH) return existsSync(process.env.RIFE_PATH) ? process.env.RIFE_PATH : null;
@@ -120,7 +135,7 @@ async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, 
   const exe = findRife();
   if (!exe) throw new Error('RIFE is not installed');
   await mkdir(join(ROOT, 'interpolated'), { recursive: true });
-  const work = await mkdtemp(join(ROOT, 'interpolated', 'job-'));
+  const work = await mkdtemp(join(ROOT, 'interpolated', `job-${process.pid}-`));
   try {
     const inDir = join(work, 'in'), outDir = join(work, 'out');
     await mkdir(inDir); await mkdir(outDir);
@@ -151,6 +166,7 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
   const out = resolve(output || join(ROOT, 'output', `video-${Date.now()}.mp4`));
   if (!out.toLowerCase().endsWith('.mp4')) throw new Error('output must end in .mp4');
   await mkdir(dirname(out), { recursive: true });
+  await cleanStale(dirname(out));
   await checkDisk(dirname(out));
   const tmp = out.replace(/\.mp4$/i, `.${process.pid}.part.mp4`);
   const audioArgs = { input: [], output: ['-an'] };

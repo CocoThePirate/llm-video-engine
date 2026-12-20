@@ -10,7 +10,7 @@ const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 
 const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
-  rect: ['w', 'h', 'cr'],
+  rect: ['w', 'h', 'cr', 'base'],
   path: ['d'],
   line: ['pts', 'closed'],
   text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic', 'wrap', 'split', 'stagger', 'n'],
@@ -20,14 +20,15 @@ const TYPES = {
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
 const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'fall', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
-const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin']);
+const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base']);
 const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120, shapes: 5000 };
 
 const num = (n) => String(Math.round(n * 1000) / 1000);
 
 export class SceneError extends Error {
-  constructor(problems) {
+  constructor(found) {
+    const problems = [...new Set(found)];
     super(`Scene has ${problems.length} problem(s):\n- ${problems.slice(0, 12).join('\n- ')}`);
     this.problems = problems;
   }
@@ -156,6 +157,10 @@ function compileElement(spec, where, ctx) {
     else node.children = ctx.resolveDef(spec.ref, name);
   }
   if (node.children) node.weight = weigh(node.children);
+  if (spec.loop > 0) {
+    const late = Math.max(0, node.enter?.start ?? 0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite));
+    if (late > spec.loop) ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} loops every ${spec.loop}s, so its keys after that never play; use at for the start time and count key times from there`);
+  }
   return node;
 }
 
@@ -165,17 +170,34 @@ const weigh = (nodes) => nodes.reduce((sum, n) => sum + n.weight, 0);
 function compileList(list, where, ctx) {
   if (!Array.isArray(list)) { ctx.problems.push(`${where} must be an array`); return []; }
   return list.flatMap((s, i) => {
-    const node = compileElement(s, `${where}[${i}]`, ctx);
-    return !node ? [] : s.rep === undefined ? [node] : repeat(node, s.rep, `${where}[${i}].rep`, ctx);
+    const here = `${where}[${i}]`;
+    if (s?.rep?.vals !== undefined) return repeatWithValues(s, here, ctx);
+    const node = compileElement(s, here, ctx);
+    return !node ? [] : s.rep === undefined ? [node] : repeat([node], s.rep, `${here}.rep`, ctx);
   });
 }
 
+/** rep.vals gives each copy its own property values: one line for all the bars of a chart. */
+function repeatWithValues(s, where, ctx) {
+  const { rep, ...base } = s, { vals, ...rest } = rep;
+  const lists = vals && typeof vals === 'object' && !Array.isArray(vals) ? Object.entries(vals) : [];
+  const n = rest.n ?? lists[0]?.[1]?.length;
+  if (!lists.length || !Number.isInteger(n) || n < 1 || n > 500 || lists.some(([p, v]) => ['t', 'id', 'rep'].includes(p) || !Array.isArray(v) || v.length !== n)) {
+    ctx.problems.push(`${where}.rep.vals needs one list per property, each with n values, e.g. {"x":150,"vals":{"h":[80,120],"fill":["#f80","#08f"]}}`);
+    return [];
+  }
+  const nodes = Array.from({ length: n }, (_, i) => compileElement({ ...base, ...Object.fromEntries(lists.map(([p, v]) => [p, v[i]])) }, where, ctx));
+  if (nodes.some((node) => !node)) return [];
+  for (const node of nodes) node.copy = true;
+  return repeat(nodes, { ...rest, n }, `${where}.rep`, ctx);
+}
+
 const REP = ['n', 'x', 'y', 'cols', 'rot', 's', 'at', 'jit'];
-/** Wrap copies of a node in groups that shift, turn, scale and delay each one. */
-function repeat(node, rep, where, ctx) {
+/** Wrap copies in groups that shift, turn, scale and delay each one. */
+function repeat(nodes, rep, where, ctx) {
   const { n, x = 0, y = 0, cols, rot = 0, s = 1, at = 0, jit = [] } = rep || {};
   const bad = Object.keys(rep || {}).find((k) => !REP.includes(k));
-  if (bad) ctx.problems.push(`${where}: unknown property "${bad}"; use ${REP.join(', ')}`);
+  if (bad) ctx.problems.push(`${where}: unknown property "${bad}"; use ${REP.join(', ')}, vals`);
   if (!Number.isInteger(n) || n < 1 || n > 500 || ![x, y, rot, s, at].every(Number.isFinite) || (cols !== undefined && !(cols >= 1)) || !Array.isArray(jit) || !jit.every(Number.isFinite)) {
     ctx.problems.push(`${where} needs n (1 to 500) and numbers, e.g. {"n":5,"x":120,"at":0.1}`);
     return [];
@@ -183,10 +205,11 @@ function repeat(node, rep, where, ctx) {
   // Scattered but repeatable: the same scene always renders the same way.
   const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + salt * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
   return Array.from({ length: n }, (_, i) => {
+    const node = nodes[i % nodes.length];
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
     return {
       type: 'group', tracks: {}, osc: [], children: [node], where: node.where, weight: node.weight,
-      spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: row * y + (jit[1] || 0) * rand(i, 2) },
+      spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i + (jit[2] || 0) * (rand(i, 3) + 1) / 2, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: row * y + (jit[1] || 0) * rand(i, 2) },
     };
   });
 }
@@ -206,7 +229,7 @@ export function compileScene(input) {
   checkAudio(input.audio, problems);
   const defs = input.defs || {}, compiled = {}, active = new Set();
   const ctx = {
-    problems, defs,
+    problems, defs, notes: [],
     resolveDef(ref, where) {
       if (active.has(ref)) { problems.push(`${where}: def "${ref}" uses itself`); return []; }
       if (!compiled[ref]) { active.add(ref); compiled[ref] = compileList(defs[ref], `defs.${ref}`, ctx); active.delete(ref); }
@@ -225,14 +248,14 @@ export function compileScene(input) {
     else if (!Number.isFinite(camSpec[p])) problems.push(`cam.${p} must be a number`);
   const target = follow === undefined ? undefined : findPath(nodes, follow);
   if (follow !== undefined && !target) problems.push(`cam.follow: no element with id "${follow}"`);
-  const cam = { spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, 'cam', problems) };
+  const cam = { spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, f: undefined, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, 'cam', problems) };
   const bg = input.bg ?? '#000';
   if (typeof bg !== 'object' && badValue('fill', bg)) problems.push(`bg ${badValue('fill', bg)}`);
   const bgTrack = typeof bg === 'object' && Object.keys(bg).length ? buildTracks({}, Object.fromEntries(Object.entries(bg).map(([t, v]) => [t, { fill: v }])), 'bg', problems, new Set(['fill'])).fill : () => bg;
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack, target };
-  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, get warnings() { return audit(scene); }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, get warnings() { return [...new Set(ctx.notes), ...audit(scene)]; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 // "{n}" shows the animated number n; "{n:1}" keeps one decimal.
@@ -276,6 +299,7 @@ function propsAt(node, t) {
     const gate = Math.min(1, Math.max(0, (t - from) / 0.25), Math.max(0, (to - t) / 0.25));
     if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * t) / period + phase * 2 * Math.PI);
   }
+  if (p.base !== undefined) p.y = p.base - p.h / 2;
   if (p.spin) p.rot += p.spin * t;
   if (p.along) {
     const q = pointAt(p.along, p.p ?? 0);
@@ -457,7 +481,7 @@ function renderPieces(node, p, t, defs, m, canvas) {
  */
 function audit(scene) {
   const { W, H, dur } = scene, samples = 60, clipped = new Map(), overlaps = new Map(), seen = new Set();
-  const name = (x) => `"${x.id ?? x.text.slice(0, 24)}"`;
+  const name = (x) => `"${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}"`;
   for (let i = 0; i < samples; i++) {
     const canvas = [W, H];
     canvas.texts = []; canvas.alpha = 1; canvas.seen = seen;
@@ -492,7 +516,7 @@ function audit(scene) {
 }
 
 /** Returns { svg, box } with the box in the parent's coordinates, or null when nothing shows. */
-function renderNode(node, t, defs, parent, canvas, camera) {
+function renderNode(node, t, defs, parent, canvas, camera, ink = {}) {
   const { spec } = node;
   if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return null;
   const lt = localTime(spec, t);
@@ -505,11 +529,14 @@ function renderNode(node, t, defs, parent, canvas, camera) {
   let inner, box;
   if (node.children) {
     inner = '';
-    const alpha = canvas.alpha;
+    const alpha = canvas.alpha, passed = { fill: p.fill ?? ink.fill, stroke: p.stroke ?? ink.stroke };
     if (canvas.texts) canvas.alpha *= p.o;
-    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas); if (r) { inner += r.svg; box = union(box, r.box); } }
+    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, undefined, passed); if (r) { inner += r.svg; box = union(box, r.box); } }
     canvas.alpha = alpha;
   } else {
+    // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
+    if (p.fill === undefined && p.stroke === undefined && node.type !== 'line') p.fill = ink.fill;
+    p.stroke ??= ink.stroke;
     box = outline(node.type, p);
     if (node.type === 'text' && canvas.texts) {
       const q = { ...DEFAULTS };

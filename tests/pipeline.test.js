@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { createVideo, findRife, pickGpu, probe, ROOT, run } from '../src/pipeline.js';
+import { cleanStale, createVideo, findRife, pickGpu, probe, ROOT, run } from '../src/pipeline.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'lve-test-'));
 test.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -104,4 +104,37 @@ test('the discrete GPU is chosen over a built-in one listed first', () => {
   assert.equal(pickGpu(list('Intel(R) UHD Graphics', 'AMD Radeon RX 7800 XT')), '1');
   assert.equal(pickGpu(list('Apple M3')), undefined);
   assert.equal(pickGpu(''), undefined);
+});
+
+test('leftovers of a killed render are removed; live renders and other files are not', async () => {
+  const { mkdirSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const gone = spawnSync(process.execPath, ['-e', '']).pid, out = join(dir, 'stale'), work = join(dir, 'work');
+  mkdirSync(join(work, `job-${gone}-abc`, 'in'), { recursive: true });
+  mkdirSync(join(work, `job-${process.pid}-abc`)); mkdirSync(out);
+  for (const f of [`a.${gone}.part.mp4`, `a.${gone}.part.wav`, `b.${process.pid}.part.mp4`, 'c.part.mp4', 'mine.mp4']) writeFileSync(join(out, f), 'x');
+  await cleanStale(out, work);
+  assert.deepEqual(readdirSync(out).sort(), [`b.${process.pid}.part.mp4`, 'c.part.mp4', 'mine.mp4'].sort());
+  assert.deepEqual(readdirSync(work), [`job-${process.pid}-abc`]);
+});
+
+test('the MCP server survives a render process that is killed', { timeout: 60_000 }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'src', 'mcp.js')], stderr: 'inherit' });
+  await client.connect(transport);
+  try {
+    const long = client.callTool({ name: 'create_video', arguments: { scene: { ...scene, size: [1920, 1080], dur: 60 }, output: join(dir, 'killed.mp4') } });
+    const children = () => (process.platform === 'win32'
+      ? execFileSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${transport.pid} and Name='node.exe'").ProcessId`], { encoding: 'utf8' })
+      : execFileSync('pgrep', ['-P', String(transport.pid)], { encoding: 'utf8' })).trim().split(/\s+/).filter(Boolean).map(Number);
+    let pids = [];
+    // The wait between checks lets the request leave this process.
+    for (let i = 0; i < 20 && !pids.length; i++) { await new Promise((r) => setTimeout(r, 150)); pids = children(); }
+    assert.equal(pids.length, 1, 'expected one render process');
+    process.kill(pids[0], 'SIGKILL');
+    assert.equal((await long).isError, true);
+    const next = await client.callTool({ name: 'create_video', arguments: { scene, output: join(dir, 'after.mp4') } });
+    assert.ok(!next.isError, next.content[0].text);
+  } finally { await client.close(); }
 });
