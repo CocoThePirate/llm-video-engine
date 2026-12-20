@@ -31,8 +31,9 @@ function noise(seed) {
 export function synthesize({ music, vol = 1, sfx = {} }, dur) {
   const n = Math.ceil(dur * RATE), L = new Float32Array(n), R = new Float32Array(n);
   const add = (start, length, gain, pan, fn) => {
-    const from = Math.round(start * RATE), count = Math.min(Math.round(length * RATE), n - from);
-    for (let i = 0; i < count; i++) { const v = fn(i / RATE) * gain; L[from + i] += v * (1 - Math.max(0, pan)); R[from + i] += v * (1 + Math.min(0, pan)); }
+    const from = Math.round(start * RATE), whole = Math.round(length * RATE), count = Math.min(whole, n - from);
+    const fade = Math.min(0.02 * RATE, whole / 4); // a sound that stops before it has died away would click
+    for (let i = 0; i < count; i++) { const v = fn(i / RATE) * gain * Math.min(1, (whole - i) / fade); L[from + i] += v * (1 - Math.max(0, pan)); R[from + i] += v * (1 + Math.min(0, pan)); }
   };
   if (music) {
     const { bpm, chords, arp, drums } = MUSIC[music], beat = 60 / bpm, bar = beat * 4, rnd = noise(7);
@@ -65,6 +66,9 @@ export function synthesize({ music, vol = 1, sfx = {} }, dur) {
     if (name === 'rise') add(t0, 0.8, 0.14, 0, (t) => Math.sin((Math.PI * t) / 0.8) * Math.sin(TAU * (300 * t + 500 * t * t)));
     if (name === 'whoosh') add(t0, 0.5, 0.5, 0, (t) => { const u = t / 0.5; low += (rnd() - low) * (0.03 + 0.25 * Math.sin(Math.PI * u)); return Math.sin(Math.PI * u) ** 2 * low; });
   }
+  // The same for sounds that still ring when the video ends.
+  const close = Math.min(Math.round(0.04 * RATE), n >> 2);
+  for (let i = 0; i < close; i++) { L[n - 1 - i] *= i / close; R[n - 1 - i] *= i / close; }
   // Soft limiting: quiet material is untouched and peaks can never clip.
   const limit = (x) => { const v = x * 1.5, a = Math.abs(v); return a < 0.6 ? v : Math.sign(v) * (0.6 + 0.35 * Math.tanh((a - 0.6) / 0.35)); };
   const pcm = new Int16Array(n * 2);

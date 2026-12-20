@@ -29,6 +29,23 @@ test('effects start on time, even when many overlap', () => {
   assert.ok(peak(synthesize({ music: 'upbeat', sfx: { 1: Array(12).fill('thud') } }, 2)) <= 0.96);
 });
 
+test('no sound is cut off while it is still loud, not even by the end of the video', () => {
+  for (const name of ['pop', 'whoosh', 'click', 'ding', 'thud', 'rise']) {
+    const pcm = synthesize({ sfx: { 0: name } }, 2); let last = pcm.length - 1; while (last > 0 && !pcm[last]) last--;
+    assert.ok(Math.max(...pcm.slice(last - 9, last + 1).map(Math.abs)) < 60, `${name} ends at ${Math.max(...pcm.slice(last - 9, last + 1).map(Math.abs))} of 32767`);
+    const late = synthesize({ sfx: { 1.95: name } }, 2);
+    assert.ok(Math.max(...late.slice(-8).map(Math.abs)) < 60, `${name} is cut off by the end of the video`);
+    assert.ok(late.some((v) => Math.abs(v) > 1000) || name === 'rise' || name === 'whoosh', `${name} can still be heard`);
+  }
+});
+
+test('the bass notes of the upbeat bed end without a click', () => {
+  // A click is a bend in the wave far sharper than those just before it.
+  const pcm = synthesize({ music: 'upbeat' }, 12), beat = 60 / 116, ends = [0, 1.5, 2, 3.5].flatMap((b) => [1, 2, 3].map((bar) => (bar * 4 + b + 1.4) * beat));
+  const bend = (i) => Math.abs(pcm[2 * i] - 2 * pcm[2 * i - 2] + pcm[2 * i - 4]);
+  for (const t of ends) { const at = Math.round(t * 48_000), around = Array.from({ length: 400 }, (_, i) => bend(at - 500 + i)).sort((a, b) => a - b)[380], here = Math.max(...Array.from({ length: 7 }, (_, i) => bend(at - 3 + i))); assert.ok(here < around * 2 + 60, `a click at ${t.toFixed(3)} s: ${here} against ${around} before`); }
+});
+
 test('mistakes are explained, and a full render has sound and leaves no temporary files', async () => {
   assert.throws(() => compileScene({ dur: 1, el: [], audio: { music: 'jazz', sfx: { 1: 'bang' } } }), /audio\.music must be[\s\S]*audio\.sfx/);
   const dir = mkdtempSync(join(tmpdir(), 'lve-audio-'));
