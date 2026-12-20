@@ -33,7 +33,7 @@ await Promise.all(results.map(async (r) => {
   r.ok = info.codec === 'h264' && info.pix_fmt === 'yuv420p' && info.frames === r.frames && Math.abs(info.duration - r.duration) < 0.05;
   const picks = [1, 2, 3].map((i) => `eq(n\\,${Math.round((r.frames * i) / 4)})`).join('+');
   r.sheet = join(shots, `${basename(r.path, '.mp4')}.jpg`);
-  await run('ffmpeg', ['-v', 'error', '-y', '-i', r.path, '-vf', `select='${picks}',scale='min(720,iw)':-2,tile=1x3`, '-frames:v', '1', '-q:v', '6', r.sheet], { timeout: 60_000 });
+  await run('ffmpeg', ['-v', 'error', '-y', '-i', r.path, '-vf', `select='${picks}',scale='min(720,iw)':-2:in_color_matrix=bt709:out_color_matrix=bt601:out_range=pc,tile=1x3`, '-frames:v', '1', '-q:v', '6', r.sheet], { timeout: 60_000 });
 }));
 
 for (const r of results) console.log(`${r.name.padEnd(12)} ~${String(r.tokens).padStart(4)} tok  ${String(r.seconds).padStart(6)}s  ${(r.duration / r.seconds).toFixed(1).padStart(5)}x realtime  ${String(r.kb).padStart(5)} KB  ${r.ok ? 'ok' : 'BAD FILE'}${r.notes ? `  ${r.notes}` : ''}`);

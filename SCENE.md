@@ -9,7 +9,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 ]}
 ```
 
-**Top level:** `dur` seconds (required), `el` elements, back to front (required), `size` [1280,720], `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path, `mblur` 0-1 motion blur (0.5 is film-like; slower to render).
+**Top level:** `dur` seconds (required), `el` elements, back to front (required), `size` [1280,720], `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path or built-in sound `{"music":"calm","sfx":{"0.5":"pop"}}` (music: calm upbeat tense; sfx: pop whoosh click ding thud rise; `vol` 0-1 for music), `mblur` 0-1 motion blur (0.5 is film-like; slower to render).
 
 **Elements** (`t`). Shapes are centred on `x`,`y`; origin is top left, y points down.
 

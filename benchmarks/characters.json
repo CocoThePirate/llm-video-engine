@@ -13,5 +13,5 @@
  {"t":"line","pts":[[0,0],[0,56]],"stroke":"#0b6a8a","sw":14,"x":30,"y":-30,"osc":{"rot":[8,1.4]}},
  {"t":"group","y":-100,"osc":{"y":[3,1.5]},"el":[{"t":"circle","r":50,"fill":"#c68642"},{"t":"rect","w":92,"h":26,"y":-38,"cr":12,"fill":"#222"},{"t":"use","ref":"face"}]}]},
 {"id":"bubA","t":"group","x":500,"y":250,"in":"pop 2.9 0.3","out":"pop 4.3 0.2","el":[{"t":"rect","w":200,"h":90,"cr":40,"fill":"#fff"},{"t":"text","text":"Hi Bob!","size":40,"fill":"#222"}]},
-{"id":"bubB","t":"group","x":800,"y":230,"in":"pop 4.6 0.3","out":"pop 7.2 0.3","el":[{"t":"rect","w":250,"h":90,"cr":40,"fill":"#fff"},{"t":"text","text":"Hello Ann!","size":40,"fill":"#222"}]}
+{"id":"bubB","t":"group","x":1010,"y":250,"in":"pop 4.6 0.3","out":"pop 7.2 0.3","el":[{"t":"rect","w":250,"h":90,"cr":40,"fill":"#fff"},{"t":"text","text":"Hello Ann!","size":40,"fill":"#222"}]}
 ]}

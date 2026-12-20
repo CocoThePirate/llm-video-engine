@@ -4,6 +4,7 @@ import { parsePath, pathLength, toD } from './path.js';
 import { esc, fontAttrs, layoutPieces, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
+import { checkAudio } from './audio.js';
 
 const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall'];
 const TYPES = {
@@ -138,6 +139,7 @@ export function compileScene(input) {
 
   const mblur = input.mblur ?? 0;
   if (!(mblur >= 0 && mblur <= 1)) problems.push('mblur must be 0 to 1 (0.5 looks like film)');
+  checkAudio(input.audio, problems);
   const defs = input.defs || {}, compiled = {}, active = new Set();
   const ctx = {
     problems, defs,

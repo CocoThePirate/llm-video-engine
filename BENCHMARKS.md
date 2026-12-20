@@ -1,0 +1,39 @@
+# Benchmarks
+
+1280x720 at 60 fps, vector mode, median of 3 full renders including encoding, on a laptop with a Ryzen 9 270 and an RTX 5070.
+Regenerate with `npm run bench -- --label NAME` and then `npm run report`.
+
+Token counts are estimates (3 characters per token), because Claude's tokenizer is not available offline. Use them to compare cycles, not as exact counts.
+
+## Scene size (estimated tokens)
+
+| cycle | ball | characters | morph | parallax | typography |
+|---|---:|---:|---:|---:|---:|
+| iter-0 | 335 | 866 | 323 | 548 | 478 |
+| iter-1 | 342 | 866 | 323 | 548 | 478 |
+| iter-2 | 342 | 683 | 323 | 548 | 328 |
+| iter-3 | 133 | 683 | 323 | 548 | 328 |
+
+## Render time (seconds)
+
+| cycle | ball | characters | morph | parallax | typography |
+|---|---:|---:|---:|---:|---:|
+| iter-0 | 0.8 | 1.73 | 1.42 | 2.32 | 3.17 |
+| iter-1 | 0.8 | 1.48 | 1.42 | 2.26 | 1.57 |
+| iter-2 | 0.79 | 1.46 | 1.45 | 2.26 | 1.82 |
+| iter-3 | 0.83 | 1.48 | 1.43 | 2.3 | 1.83 |
+
+## File size (KB)
+
+| cycle | ball | characters | morph | parallax | typography |
+|---|---:|---:|---:|---:|---:|
+| iter-0 | 87 | 365 | 452 | 492 | 545 |
+| iter-1 | 87 | 283 | 452 | 492 | 346 |
+| iter-2 | 87 | 290 | 452 | 492 | 260 |
+| iter-3 | 92 | 290 | 452 | 492 | 260 |
+
+## RIFE modes (single runs)
+
+| cycle | mode | ball | characters | morph | parallax | typography |
+|---|---|---:|---:|---:|---:|---:|
+| iter-0 | rife | 10.59s | 16.53s | 16.23s | 16.11s | 14.41s |

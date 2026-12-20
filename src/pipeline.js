@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileScene } from './scene.js';
 import { rasterize, renderPng } from './raster.js';
+import { writeWav } from './audio.js';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -131,13 +132,15 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
   await checkDisk(dirname(out));
   const tmp = out.replace(/\.mp4$/i, `.${process.pid}.part.mp4`);
   const audioArgs = { input: [], output: ['-an'] };
+  const wav = tmp.replace(/mp4$/, 'wav'), synth = scene.audio && typeof scene.audio === 'object';
   if (scene.audio) {
-    if (!existsSync(scene.audio)) throw new Error(`audio file not found: ${scene.audio}`);
-    audioArgs.input = ['-i', scene.audio];
+    if (!synth && !existsSync(scene.audio)) throw new Error(`audio file not found: ${scene.audio}`);
+    audioArgs.input = ['-i', synth ? wav : scene.audio];
     audioArgs.output = ['-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '192k', '-af', 'apad'];
   }
   let rendered = scene.frames, used = mode;
   try {
+    if (synth) await writeWav(wav, scene.audio, scene.dur);
     if (mode !== 'vector') {
       try {
         rendered = await rifeVideo(scene, spec, tmp, { sourceFps: mode === 'hybrid' ? scene.fps / 2 : anchorFps, crf, preset, audioArgs });
@@ -157,6 +160,7 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
     await rename(tmp, out);
   } finally {
     await rm(tmp, { force: true });
+    await rm(wav, { force: true });
   }
   const seconds = (performance.now() - started) / 1000;
   return {
