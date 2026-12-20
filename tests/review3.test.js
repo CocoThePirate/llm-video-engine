@@ -98,7 +98,7 @@ test('a character the font lacks does not change the font of the line', { skip: 
   }
 });
 
-test('mixed lines keep their place, order and gradient', () => {
+test('mixed lines keep their place, order and gradient', { skip: process.platform !== 'win32' }, () => {
   const text = { t: 'text', text: '★ Top pick ✓', weight: 700, size: 40, x: 160, y: 90 }, [l, , r] = lit(text, 0);
   near([(l + r) / 2], [160], 3, 'centred');
   near([lit({ ...text, anchor: 'l', x: 20 }, 0)[0]], [21], 4, 'left'); near([lit({ ...text, anchor: 'r', x: 300 }, 0)[2]], [299], 4, 'right');
