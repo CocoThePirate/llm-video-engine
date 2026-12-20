@@ -42,6 +42,16 @@ test('whole example frames are unchanged, and need no fonts once their text is k
   }
 });
 
+test('gradient text is reused too, and a star does not load the emoji font', () => {
+  const s = compileScene({ dur: 4, el: [{ t: 'text', text: '★ Top pick', x: 400, y: 99, fill: 'lin 0 #f00 #00f', k: { 4: { x: 500 } } }] });
+  for (const t of [0.1, 0.2, 0.3]) outlineText(s.svgAt(t));
+  assert.ok(!outlineText(s.svgAt(0.4)).includes('<text'));
+  if (process.platform !== 'win32') return;
+  const files = (text) => fontsFor(compileScene({ dur: 1, el: [{ t: 'text', text, x: 99, y: 99 }] }).svgAt(0)).fontFiles.join();
+  for (const text of ['★ ✓ → Top', 'party 🎉']) assert.doesNotMatch(files(text), /seguiemj/);
+  for (const text of ['party 🥳', '★ 🧠']) assert.match(files(text), /seguiemj/);
+});
+
 test('text that never repeats is left as text', () => {
   const s = compileScene({ dur: 4, el: [{ t: 'text', text: '{n}', n: 0, x: 99, y: 99, k: { 4: { n: 90_000 } } }] });
   for (let i = 1; i < 20; i++) assert.ok(outlineText(s.svgAt(i / 10)).includes('<text'));

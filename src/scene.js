@@ -597,9 +597,10 @@ function shape(type, p, defs) {
     // The baseline offset centres capitals on (x, y), so text aligns with shapes at the same y.
     const y0 = p.size * 0.35 - ((lines.length - 1) * lh) / 2;
     return lines.map((line, i) => {
-      const runs = textRuns(line, p), y = y0 + i * lh;
-      if (runs.length === 1) return `<text xml:space="preserve" y="${num(y)}"${runs[0].attrs} text-anchor="${anchor}"${textSize(p)}${style(p, defs)}>${esc(line)}</text>`;
+      const runs = textRuns(line, p), y = y0 + i * lh, blend = [p.fill, p.stroke].some((v) => v !== undefined && paintParts(v).length > 1);
+      if (runs.length === 1 && !blend) return `<text xml:space="preserve" y="${num(y)}"${runs[0].attrs} text-anchor="${anchor}"${textSize(p)}${style(p, defs)}>${esc(line)}</text>`;
       const w = textWidth(line, p), x = { l: 0, r: -w }[p.anchor] ?? -w / 2, box = [x, y - p.size * 1.07, x + w, y + p.size * 0.26];
+      // In real coordinates, so that outlines of this text can be reused: they have a different box of their own.
       return drawRuns(runs, p, x, y, style(p, defs, false, box, box));
     }).join('');
   }

@@ -46,6 +46,11 @@ export function fontsFor(svg) {
     if (face) files.add(face[1](Number(weight), italic ? 1 : 0));
   }
   for (const [chars, extra] of EXTRA) if (chars.test(svg)) extra.forEach((f) => files.add(f));
+  // The emoji font is 12 MB, so a star or tick that the symbol font has should not load it.
+  if (files.has('seguiemj.ttf')) {
+    const [symbols, emoji] = ['seguisym.ttf', 'seguiemj.ttf'].map((f) => charactersIn(join(WIN, f)));
+    if (symbols && emoji && !(svg.match(/[^\u0000-\u024f]/gu) ?? []).some((c) => emoji.has(c.codePointAt(0)) && !symbols.has(c.codePointAt(0)) && !INVISIBLE.test(c))) files.delete('seguiemj.ttf');
+  }
   const key = [...files].sort().join();
   if (!choices.has(key)) {
     const paths = found(WIN, [...files]);
@@ -68,8 +73,6 @@ export function outlineText(svg) {
   for (const [whole, attrs, text] of svg.matchAll(TEXT)) {
     if (parts.has(whole)) continue;
     const all = attrs.match(/[\w:-]+="[^"]*"/g) ?? [], isShape = (a) => SHAPE.test(a.slice(0, a.indexOf('=')));
-    // Gradients are sized from the text's own box, which an outline does not share.
-    if (all.some((a) => /^(?:fill|stroke)="url/.test(a))) continue;
     const key = `<text ${all.filter(isShape).join(' ')} fill="#fff">${text}</text>`, known = outlines.get(key);
     parts.set(whole, { key, rest: all.filter((a) => !isShape(a)).join(' ') });
     if (known === undefined) outlines.set(key, 1); else if (known === 1) wanted.set(key, `t${wanted.size}`);
@@ -121,12 +124,15 @@ function readCharacters(b) {
   return out;
 }
 const characters = new Map();
+function charactersIn(file) {
+  if (!characters.has(file)) { let set; try { set = readCharacters(readFileSync(file)); } catch { /* drawn the old way */ } characters.set(file, set); }
+  return characters.get(file);
+}
 /** What the face chosen by p contains, or undefined where its file is not known. */
 function charactersOf(p) {
   if (process.platform !== 'win32') return undefined;
   const family = FONTS[p.font ?? 'sans'] ?? '', face = FACES.find(([name]) => name.test(family)), file = face && join(WIN, face[1](Math.round(p.weight / 100) * 100, p.italic ? 1 : 0));
-  if (file && !characters.has(file)) { let set; try { set = readCharacters(readFileSync(file)); } catch { /* drawn the old way */ } characters.set(file, set); }
-  return characters.get(file);
+  return file && charactersIn(file);
 }
 
 const runCache = new Map(), INVISIBLE = /^[\u200b-\u200d\ufe0e\ufe0f]$/;
