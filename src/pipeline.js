@@ -11,7 +11,7 @@ import { writeWav } from './audio.js';
 import { hardToRead } from './readable.js';
 
 /** Notes are help, not part of the result: a problem in finding them must not cost the video. */
-const readingNotes = (scene) => hardToRead(scene).catch(() => []);
+const readingNotes = (scene, budget) => hardToRead(scene, budget).catch(() => []);
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -152,7 +152,7 @@ async function moveInto(tmp, out, notes) {
 /** Render a few moments into one small JPEG contact sheet (at most 720px wide). */
 export async function previewSheet(spec, { times, output } = {}) {
   const scene = compileScene(spec);
-  const warnings = [...scene.warnings, ...await readingNotes(scene)];
+  const warnings = [...scene.warnings, ...await readingNotes(scene, 1500)];
   const at = times ?? Array.from({ length: 6 }, (_, i) => Number(((scene.dur * (i + 0.5)) / 6).toFixed(2)));
   const cols = at.length > 1 ? 2 : 1, scale = Math.min(1, 720 / cols / scene.W);
   const out = resolve(output || join(ROOT, 'output', `preview.jpg`));

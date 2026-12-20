@@ -25,6 +25,27 @@ test('readable text is not', async () => {
   ]) assert.deepEqual(await read(el, top), [], name);
 });
 
+test('typed and split text is judged once all of it is there', async () => {
+  const note = async (text, dur = 4, size = [1280, 720]) => (await hardToRead(compileScene({ dur, size, bg: '#111', el: [{ t: 'text', text: 'The quick brown fox jumps', x: 640, y: 360, size: 60, ...text }] }))).join();
+  for (const [how, dur] of [['type 0.5 3.2', 4], ['type 0.5 2.5', 3], ['type 0.5 4', 5]]) assert.equal(await note({ in: how }, dur), '', how);
+  for (const text of ['AVATAR', 'WAVE', 'Today', 'Yearly Total', 'Tokyo']) for (const weight of [400, 700]) assert.equal(await note({ text, weight, size: 90, split: 'char', in: 'rise 0.2' }, 3, [1920, 1080]), '', text);
+  assert.match(await note({ in: 'type 0.2 1', fill: '#181818' }), /hard to read/);
+});
+
+test('a note names the real reason', async () => {
+  const notes = (text, ...over) => hardToRead(compileScene({ dur: 3, bg: '#123', el: [{ t: 'text', text: 'Welcome', x: 640, y: 360, size: 120, weight: 800, ...text }, ...over] }));
+  const card = (more) => ({ t: 'rect', x: 640, y: 360, w: 300, h: 200, fill: '#fff', ...more });
+  for (const fill of ['#fff', 'lin 0 #f80 #ff0', '#f0f']) assert.match((await notes({ fill }, card())).join(), /partly covered/, fill);
+  assert.match((await notes({ fill: '#1a2a3a' })).join(), /colour is close/);
+  assert.deepEqual(await notes({}, card({ fill: '#0004' })), []); // a light veil
+  assert.deepEqual(await notes({ weight: 400 }, card({ w: 560, h: 6 })), []); // struck through
+});
+
+test('the check ends in time on a scene that is slow to draw', async () => {
+  const scene = compileScene({ dur: 30, bg: '#123', el: Array.from({ length: 12 }, (_, i) => ({ t: 'text', text: `Word ${i}`, x: 640, y: 40 + i * 55, size: 40, glow: '20 #0ff', in: `fade ${i}` })) }), start = performance.now();
+  await hardToRead(scene, 1); assert.ok(performance.now() - start < 1500);
+});
+
 test('the examples and benchmarks raise no such notes', async () => {
   for (const dir of ['../examples/', '../benchmarks/']) for (const f of readdirSync(new URL(dir, import.meta.url)).filter((n) => n.endsWith('.json'))) assert.deepEqual(await hardToRead(compileScene(JSON.parse(readFileSync(new URL(dir + f, import.meta.url), 'utf8')))), [], f);
 });

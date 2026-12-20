@@ -21,7 +21,7 @@ test('each scene has its own clock, background and place, and replaces the one b
 });
 
 test('a sliding scene leaves no strip of the old one at the edge', async () => {
-  for (const name of ['left', 'right', 'rise', 'drop']) {
+  for (const name of ['left', 'right', 'rise', 'drop', 'blur']) {
     const s = make([{ dur: 1, bg: '#ff0000' }, { dur: 2, bg: '#0000ff', in: `${name} 1`, el: [dot()] }]), [a, ...others] = [await pixel(s, 1.5, 320, 180), await pixel(s, 1.5, 2, 2), await pixel(s, 1.5, 637, 357)];
     for (const b of others) assert.deepEqual(b, a, name);
     assert.ok(a[0] > 40 && a[2] > 40, `${name} is halfway: ${a}`);
@@ -61,6 +61,45 @@ test('a brief overlap is judged the same in a short and in a long video', () => 
     const { warnings } = make([{ dur: before }, { dur: 4, in: 'cut', el: pass(seconds) }]);
     assert.equal(warnings.length, noted ? 1 : 0, `${seconds}s after ${before}s: ${warnings}`);
   }
+});
+
+test('text of a scene that is over is not judged while the next scene covers it', async () => {
+  const text = (words, fill) => [{ t: 'text', text: words, x: 320, y: 180, size: 60, weight: 800, fill }];
+  for (const name of ['pop', 'spin', 'fade']) assert.deepEqual(await hardToRead(make([{ dur: 0.5, bg: '#000', el: text('Over', '#888') }, { dur: 5, bg: '#777', in: `${name} 4`, el: [] }])), [], name);
+  assert.match((await hardToRead(make([{ dur: 3, bg: '#777', el: text('Pale', '#888') }, { dur: 2, el: [] }]))).join(), /"Pale" is hard to read/);
+});
+
+test('a background shared by scenes keeps changing through all of them', async () => {
+  const s = make([{ dur: 1 }, { dur: 1, in: 'cut' }, { dur: 1, in: 'left 0.2' }, { dur: 1, in: 'cut' }], { bg: { 0: '#000000', 4: '#ffffff' } }), one = compileScene({ size, dur: 4, bg: { 0: '#000000', 4: '#ffffff' }, el: [] });
+  for (const t of [0.5, 1.5, 2.5, 3.5]) assert.deepEqual(await pixel(s, t, 320, 300), await pixel(one, t, 320, 300), `${t}s`);
+  const [early] = await pixel(s, 1.5, 320, 300), [late] = await pixel(s, 3.5, 320, 300); assert.ok(early > 20 && late > early + 60, `${early} ${late}`);
+  assert.deepEqual(s.warnings, []);
+  assert.equal(await pixel(make([{ dur: 1 }], { bg: {} }), 0.5, 5, 5).then(String), '0,0,0');
+});
+
+test('scene lengths add up exactly, so cuts come on their frame', () => {
+  assert.equal(make(Array.from({ length: 50 }, () => ({ dur: 2.4 }))).dur, 120);
+  for (const dur of [2.4, 1.2, 0.1, 0.7, 3.3]) { const s = make(Array.from({ length: 40 }, (_, i) => ({ dur, in: 'cut', bg: i % 2 ? '#111111' : '#222222' })));
+    for (let i = 1; i < 40; i++) { const f = Math.round(i * dur * 60), svg = s.svgAt(f / 60), want = i % 2 ? '#111111' : '#222222', last = svg.lastIndexOf(want), other = svg.lastIndexOf(i % 2 ? '#222222' : '#111111'); assert.ok(last > other, `cut ${i} of ${dur}s scenes`); } }
+});
+
+test('a def used in a short and in a long scene, and scenes without elements, raise no notes', () => {
+  const defs = { logo: [dot({ k: { 0: { x: 100 }, 4: { x: 500 } } })] }, use = { t: 'use', ref: 'logo' };
+  assert.deepEqual(make([{ dur: 2, el: [use] }, { dur: 6, el: [use] }], { defs }).warnings, []);
+  assert.deepEqual(make([{ dur: 2, el: [use] }, { dur: 3, el: [use] }], { defs }).warnings, ['defs.logo[0] has a key at 4s, but its scene ends at 3s, so it never gets there']);
+  assert.deepEqual(make([{ dur: 2 }, { dur: 2, in: 'left 0.5' }]).warnings, []);
+  assert.match(make([{ dur: 2 }, { dur: 2, in: 'left 0.5', el: [dot({ id: 'lost', x: 9000 })] }]).warnings.join(), /^"lost" never appears/);
+  const many = Array.from({ length: 40 }, () => ({ dur: 3, el: [0, 1, 2, 3, 4].map((i) => dot({ x: 100 + i * 90, at: i * 0.5, in: 'pop 0 0.3' })) }));
+  assert.deepEqual(make(many).warnings, []);
+});
+
+test('videos can last five minutes, but not more pixels than can be drawn in time', () => {
+  const parts = (n, dur) => Array.from({ length: n }, () => ({ dur }));
+  assert.equal(make(parts(10, 30)).dur, 300);
+  assert.throws(() => make(parts(11, 30)), /the scenes last 330s together, above the limit of 300s/);
+  assert.throws(() => compileScene({ dur: 301, el: [] }), /dur must be seconds between 0 and 300/);
+  assert.equal(compileScene({ dur: 120, size: [3840, 2160], fps: 120, el: [] }).frames, 14400);
+  assert.throws(() => compileScene({ dur: 300, size: [3840, 2160], fps: 60, el: [] }), /3840x2160 at 60 fps can be at most 240s long/);
 });
 
 test('lines of text that touch the next text are reported', () => {

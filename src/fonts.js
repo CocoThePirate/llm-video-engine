@@ -320,8 +320,8 @@ export function layoutPieces(text, p, unit) {
     const x0 = { l: 0, r: -total }[p.anchor] ?? -total / 2;
     let prefix = '';
     for (const part of unit === 'word' ? (NO_SPACES.test(line) ? breakable(line).map(([, word], i, all) => word + (all[i + 1]?.[0] ?? '')) : line.split(/(?<= )/)) : Array.from(graphemes.segment(line), (g) => g.segment)) {
-      const x = textWidth(prefix, p);
       prefix += part;
+      const x = textWidth(prefix, p) - textWidth(part, p); // not the width of what is before it: "To" moves the o closer
       if (part.trim()) pieces.push({ text: part.trimEnd(), x: x0 + x, y, w: textWidth(part.trimEnd(), p) });
     }
   });

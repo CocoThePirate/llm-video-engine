@@ -23,7 +23,8 @@ const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', '
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
 const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left']);
 const TOP = ['scenes', 'size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
-export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120, shapes: 5000 };
+// `work` is all pixels of the video: two minutes of 4K at 120 fps, which still ends well before the time limit.
+export const LIMITS = { dur: 300, pixels: 3840 * 2160, fps: 120, shapes: 5000, work: 3840 * 2160 * 120 * 120 };
 
 // Far beyond anything useful, and well inside what the renderer survives: it crashes on huge shapes.
 const MOST = { s: 1000, sx: 1000, sy: 1000, blur: 500, skew: 85, n: 1e15 }, FAR = 100_000, MOST_BLUR = 500;
@@ -187,8 +188,8 @@ function compileElement(spec, where, ctx) {
     if (fall && ready && !problems.length) { 
       // Only what is there when it first lands can touch the floor. That moment depends on the size, so it is found in two steps.
       const p = propsAt(node, 0), landing = (below) => Math.sqrt((2 * Math.max(0, fall.floor - p.y - below)) / fall.g);
-      const spread = (from, to, n) => Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1)), end = ctx.dur - (Number(spec.at) || 0);
-      const bodyAt = (t) => bodyOf(spread(0, Math.max(0.05, t), 13), spread(t, Math.max(t + 0.5, end), 24));
+      const spread = (from, to, n) => Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1)), end = Math.min(ctx.dur - (Number(spec.at) || 0), spec.loop > 0 ? spec.loop : Infinity);
+      const bodyAt = (t) => bodyOf(spread(0, Math.max(0.05, t), 13), spread(t, Math.max(t + (spec.loop > 0 ? 0.05 : 0.5), end), 24));
       node.body = bodyAt(landing(bottomOf(node, p, bodyAt(landing(0)))));
       const start = p.y + bottomOf(node, p, node.body); node.fallFrom = (dy) => planFall(fall, start + dy); node.fall = node.fallFrom(0); }
   }
@@ -307,7 +308,7 @@ function planScenes({ scenes, audio, dur, cam }, problems) {
       const at = String(Number((start + Number(t)).toFixed(3))); sounds = true;
       sfx[at] = sfx[at] === undefined ? sound : [sfx[at], sound].flat();
     }
-    list.push({ where, scene: s, start, name, length }); start += s.dur;
+    list.push({ where, scene: s, start, name, length }); start = Number((start + s.dur).toFixed(6)); // 50 x 2.4 is not quite 120 otherwise
   });
   if (sounds && typeof audio === 'string') problems.push('sfx cannot be added to an audio file; use either');
   if (dur !== undefined && !(Math.abs(dur - start) < 0.01)) problems.push(`leave out dur: the video is as long as its scenes together, ${num(start)}s`);
@@ -316,16 +317,17 @@ function planScenes({ scenes, audio, dur, cam }, problems) {
 }
 
 /** Each scene is a group with a background, its own clock, and a preset that brings it in over the one before. */
-function compileScenes({ list }, input, [W, H], ctx) {
+function compileScenes({ list }, shared, [W, H], ctx) {
   const whole = ctx.dur;
   const nodes = list.flatMap(({ where, scene, start, name, length }, i) => {
-    const next = list[i + 1], bg = scene.bg ?? input.bg ?? '#000';
+    const next = list[i + 1], bg = scene.bg ?? shared(0);
     ctx.dur = scene.dur;
-    const show = [start, ...(next ? [next.start + next.length] : [])], slides = length > 0 && ['left', 'right', 'rise', 'drop'].includes(name);
+    const show = [start, ...(next ? [next.start + next.length] : [])], slides = length > 0 && ['left', 'right', 'rise', 'drop', 'blur'].includes(name);
     const node = compileElement({ t: 'group', at: start, show, el: scene.el ?? [], ...(length > 0 && { in: `${name} 0 ${length}` }) }, where, ctx);
-    // Where the contents slide in, the background fades in place: moved along, it would leave a strip of the old scene.
+    // Where the contents slide or sharpen, the background fades in place: moved or blurred too, it would leave a strip of the old scene.
     const back = compileElement({ t: 'rect', ...(slides && { at: start, show, in: `fade 0 ${length}` }), x: W / 2, y: H / 2, w: W, h: H, ...(bg && typeof bg === 'object' ? { k: Object.fromEntries(Object.entries(bg).map(([t, fill]) => [t, { fill }])) } : { fill: bg }) }, `${where}.bg`, ctx);
     if (!node || !back) return [];
+    if (scene.bg === undefined) back.tracks.fill = (t) => shared(start + t); // one background behind several scenes keeps running
     if (!slides) { node.children.unshift(back); node.weight++; }
     return [...(slides ? [back] : []), Object.assign(node, { middle: [W / 2, H / 2], length: scene.dur })];
   });
@@ -341,7 +343,8 @@ export function compileScene(input) {
   const plan = input.scenes === undefined ? undefined : planScenes(input, problems);
   const fps = input.fps ?? 60, { dur, audio } = plan ?? input;
   if (!(Number.isInteger(W) && Number.isInteger(H) && W >= 16 && H >= 16 && W % 2 === 0 && H % 2 === 0 && W * H <= LIMITS.pixels)) problems.push('size must be two even integers, up to 3840x2160');
-  if (!(dur > 0 && dur <= LIMITS.dur)) problems.push(`dur must be seconds between 0 and ${LIMITS.dur}`);
+  if (!(dur > 0 && dur <= LIMITS.dur)) problems.push(plan ? `the scenes last ${num(dur)}s together, above the limit of ${LIMITS.dur}s; make more than one video` : `dur must be seconds between 0 and ${LIMITS.dur}`);
+  else if (W * H * fps * dur > LIMITS.work) problems.push(`${W}x${H} at ${fps} fps can be at most ${Math.floor(LIMITS.work / (W * H * fps))}s long; use a smaller size, fewer fps or a shorter video`);
   if (!(fps >= 1 && fps <= LIMITS.fps)) problems.push(`fps must be 1 to ${LIMITS.fps}`);
 
   const mblur = input.mblur ?? 0;
@@ -356,7 +359,10 @@ export function compileScene(input) {
       return compiled[ref];
     },
   };
-  const nodes = plan ? [...compileScenes(plan, input, [W, H], ctx), ...compileList(input.el ?? [], 'el', ctx)] : compileList(input.el, 'el', ctx);
+  const bg = input.bg ?? '#000';
+  if (typeof bg !== 'object' && badValue('fill', bg)) problems.push(`bg ${badValue('fill', bg)}`);
+  const bgTrack = (typeof bg === 'object' && Object.keys(bg).length ? buildTracks({}, Object.fromEntries(Object.entries(bg).map(([t, v]) => [t, { fill: v }])), 'bg', problems, new Set(['fill'])).fill : undefined) ?? (() => (typeof bg === 'string' ? bg : '#000'));
+  const nodes = plan ? [...compileScenes(plan, bgTrack, [W, H], ctx), ...compileList(input.el ?? [], 'el', ctx)] : compileList(input.el, 'el', ctx);
   const shapes = weigh(nodes);
   if (shapes > LIMITS.shapes) problems.push(`scene draws ${shapes} shapes, above the limit of ${LIMITS.shapes}; use smaller rep counts`);
   const ids = new Set();
@@ -369,13 +375,10 @@ export function compileScene(input) {
   const target = follow === undefined ? undefined : findPath(nodes, follow);
   if (follow !== undefined && !target) problems.push(`cam.follow: no element with id "${follow}"`);
   const cam = { last: Math.max(0, ...Object.keys(camKeys ?? {}).map(Number).filter(Number.isFinite)), spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, f: undefined, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, 'cam', problems) };
-  const bg = input.bg ?? '#000';
-  if (typeof bg !== 'object' && badValue('fill', bg)) problems.push(`bg ${badValue('fill', bg)}`);
-  const bgTrack = typeof bg === 'object' && Object.keys(bg).length ? buildTracks({}, Object.fromEntries(Object.entries(bg).map(([t, v]) => [t, { fill: v }])), 'bg', problems, new Set(['fill'])).fill : () => bg;
 
   if (problems.length) throw new SceneError(problems);
-  const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack, target };
-  return { W, H, fps, dur, frames: scene.frames, audio, mblur, textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, shapes, cam, bgTrack, target };
+  return { W, H, fps, dur, frames: scene.frames, shapes, audio, mblur, textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 // "{n}" shows the animated number n; "{n:1}" keeps one decimal.
@@ -787,11 +790,12 @@ function renderPieces(node, p, t, defs, m, canvas, pad) {
  * elements that never show. Works on real screen positions, so groups and cameras are included.
  */
 /** Moments when something is most likely to show: inside `show`, after entering, before leaving, at keys. */
-function ownMoments(scene) {
-  const { dur } = scene, found = new Set();
+function ownMoments(scene, seen) {
+  const { dur } = scene, found = new Set(), missing = (n) => !seen.has(n) || n.children?.some(missing);
   const walk = (nodes, base) => {
     for (const n of nodes) {
       if (found.size > 3000) return;
+      if (!missing(n)) continue;
       const { show, at = 0 } = n.spec, start = base + at, add = (t) => { if (t >= 0 && t < dur) found.add(Math.round(t * 100) / 100); };
       if (show) add(base + (show[0] + Math.min(show[1] ?? dur, dur)) / 2);
       if (n.enter) add(start + n.enter.start + n.enter.length);
@@ -813,21 +817,20 @@ function lateKeys({ nodes, cam, dur }) {
       if (++visits > 5000) return;
       const start = base + (n.spec.at ?? 0), times = Object.keys(n.spec.k ?? {}).map(Number), again = looping || n.spec.loop > 0;
       // Of several copies, the one that gets furthest counts.
-      if (times.length) { const at = again ? 0 : start + Math.max(...times), old = first.get(n.where); if (!old || at < old.at) first.set(n.where, { at, part, name: n.spec.id ? `"${n.spec.id}"` : n.where }); }
+      if (times.length) { const at = again ? 0 : start + Math.max(...times) - (part?.from ?? 0), end = part?.length ?? dur, old = first.get(n.where); if (!old || at - end < old.at - old.end) first.set(n.where, { at, end, what: part ? 'its scene' : 'the video', name: n.spec.id ? `"${n.spec.id}"` : n.where }); }
       if (n.children) walk(n.children, start, again, n.length ? { from: start, length: n.length } : part);
     }
   };
   walk(nodes, 0, false);
-  if (cam.last) first.set('cam', { at: cam.last, name: 'cam' });
+  if (cam.last) first.set('cam', { at: cam.last, end: dur, what: 'the video', name: 'cam' });
   if (visits > 5000) return [];
   // Movement that runs on a little past the end is normal.
-  return [...first.values()].map(({ at, name, part }) => ({ name, at: at - (part?.from ?? 0), end: part?.length ?? dur, what: part ? 'its scene' : 'the video' }))
-    .filter(({ at, end }) => at > end + Math.max(0.5, end * 0.1)).slice(0, 4).map(({ at, name, end, what }) => `${name} has a key at ${num(at)}s, but ${what} ends at ${end}s, so it never gets there`);
+  return [...first.values()].filter(({ at, end }) => at > end + Math.max(0.5, end * 0.1)).slice(0, 4).map(({ at, name, end, what }) => `${name} has a key at ${num(at)}s, but ${what} ends at ${end}s, so it never gets there`);
 }
 
 function audit(scene) {
   // Looks are at most 0.13 s apart up to 40 s, so a note does not depend on how long the rest of the video is.
-  const { W, H, dur } = scene, samples = Math.min(300, Math.max(60, Math.ceil(dur * 7.5))), clipped = new Map(), overlaps = new Map(), seen = new Set();
+  const { W, H, dur } = scene, samples = Math.max(60, Math.ceil(Math.min(300, dur * 7.5, 60_000 / scene.shapes))), clipped = new Map(), overlaps = new Map(), seen = new Set();
   const name = (x) => `"${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}"`;
   for (let i = 0; i < samples; i++) {
     const canvas = [W, H];
@@ -854,7 +857,7 @@ function audit(scene) {
       }
     }
   }
-  for (const t of ownMoments(scene)) { const canvas = [W, H]; canvas.seen = seen; renderSvg(scene, t, 1, canvas); }
+  for (const t of ownMoments(scene, seen)) { const canvas = [W, H]; canvas.seen = seen; renderSvg(scene, t, 1, canvas); }
   const out = [];
   for (const { seen: n, cut, worst, x } of clipped.values()) if (cut >= n / 2) out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
   for (const [pair, o] of overlaps) if (o.count > 1 && (o.count * dur) / samples > 0.3) out.push(`texts ${pair} overlap from about ${o.from.toFixed(1)}s`);
@@ -866,7 +869,7 @@ function audit(scene) {
       if (visited.has(n)) continue;
       visited.add(n);
       const s = shown.get(n.where) ?? { seen: false, id: n.spec.id, parent };
-      s.seen ||= seen.has(n); shown.set(n.where, s);
+      s.seen ||= seen.has(n) || n.length > 0; shown.set(n.where, s);
       if (n.children) collect(n.children, n.rep ? parent : n.where);
     }
   };
@@ -916,7 +919,8 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
       const q = { ...DEFAULTS };
       const showing = !node.pieces || applyPresets(q, node.enter, node.exit, lt, (node.pieces.length / 2) * node.stagger);
       const lines = wrapText(p.text, p).length, trimmed = [box[0] + p.size * 0.35, box[1] + p.size * (0.35 + 0.2), box[2] - p.size * 0.35, box[3] - p.size * (0.35 + 0.2)];
-      if (lines && showing) canvas.texts.push({ node, lines, part: canvas.part, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
+      const r = { ...DEFAULTS }, whole = !node.pieces || [0, node.pieces.length - 1].every((i) => applyPresets(r, node.enter, node.exit, lt, i * node.stagger));
+      if (lines && showing) canvas.texts.push({ node, lines, whole: whole && r.o > 0.95, part: canvas.part, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
     }
     if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
     if (!onScreen(grow(box, effectReach(p)), full, canvas, pad)) return null;

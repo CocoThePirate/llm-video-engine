@@ -38,3 +38,9 @@ test('the note about keys after the end counts every delay', () => {
   assert.deepEqual(notes({ ...c, x: 100 }, { cam: { k: { 0: { s: 1 }, 7: { s: 2 } } } }), ['cam has a key at 7s, but the video ends at 4s, so it never gets there']);
   assert.throws(() => make({ ...c }, { fsp: 30 }), /did you mean "fps"/);
 });
+
+test('a looping group lands on parts that leave at the end of each round', () => {
+  const at = (leg) => { const s = compileScene({ size: [640, 640], dur: 10, el: [{ t: 'group', x: 300, y: 100, loop: 2, fall: { floor: 500, bounce: 0 }, el: [{ t: 'rect', w: 40, h: 40 }, { t: 'rect', y: 60, w: 20, h: 80, ...leg }] }] }); return /matrix\([^)]*? (-?[\d.]+)\)|translate\([-\d.]+[ ,]+(-?[\d.]+)\)/.exec(s.svgAt(1.2)).slice(1).find(Boolean); };
+  assert.equal(Number(at({ out: 'fade 1.5 0.4' })), Number(at({}))); assert.equal(Number(at({ show: [0, 1.8] })), Number(at({})));
+  assert.ok(Math.abs(Number(at({})) - 400) < 1, at({}));
+});

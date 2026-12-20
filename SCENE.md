@@ -9,7 +9,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 ]}
 ```
 
-**Top level:** `dur` seconds and `el` elements, back to front (both required, or `scenes`, see below), `size` [1280,720] (portrait: [1080,1920]), `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path or built-in sound `{"music":"calm","sfx":{"0.5":"pop"}}` (music: calm upbeat tense; sfx: pop whoosh click ding thud rise; `vol` 0-1 for music), `mblur` 0-1 motion blur (0.5 is film-like; slower to render).
+**Top level:** `dur` seconds (at most 300) and `el` elements, back to front (both required, or `scenes`, see below), `size` [1280,720] (portrait: [1080,1920]), `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path or built-in sound `{"music":"calm","sfx":{"0.5":"pop"}}` (music: calm upbeat tense; sfx: pop whoosh click ding thud rise; `vol` 0-1 for music), `mblur` 0-1 motion blur (0.5 is film-like; slower to render).
 
 **Elements** (`t`). Shapes and text are centred on `x`,`y`; origin is top left, y points down. `pts` and `d` are relative to `x`,`y`. Default `fill` is white, so give text on a light background a dark one.
 
@@ -54,7 +54,7 @@ For cards and other groups, names starting with `$` fill placeholders anywhere i
  {"t":"circle","r":20,"fill":"$c"},{"t":"text","text":"$deg°","size":30,"y":55}]}
 ```
 
-**Several scenes:** for longer videos, give `scenes` instead of `dur`. Each has its own clock from 0, its own `bg`, normal coordinates, and `in`: how it replaces the scene before (default `fade 0.5`; the first one is there at once unless it has `in`; also `left right rise drop zoom blur`, or `cut`). `sfx` times count from the scene's start. Elements need no `out`. Top-level `el` is drawn over all scenes (a logo); `cam` is not available.
+**Several scenes:** for longer videos, give `scenes` instead of `dur`. Each has its own clock from 0, its own `bg` (or the top-level one), normal coordinates, and `in`: how it replaces the scene before (default `fade 0.5`; the first one is there at once unless it has `in`; also `left right rise drop zoom blur`, or `cut`). `sfx` times count from the scene's start. Elements need no `out`. Top-level `el` is drawn over all scenes (a logo); `cam` is not available.
 ```json
 {"audio":{"music":"calm"},"scenes":[
  {"dur":4,"bg":"#123","el":[{"t":"text","text":"Boil water","x":640,"y":360,"in":"rise 0.3"}]},
