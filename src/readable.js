@@ -3,6 +3,7 @@
 import { Resvg } from '@resvg/resvg-js';
 import { fontsFor, outlineText } from './fonts.js';
 import { lightGlows } from './glow.js';
+import { encloses } from './path.js';
 import { oklab } from './tween.js';
 
 const SIDE = 960;
@@ -84,7 +85,8 @@ export async function hardToRead(scene, budget = 4000) {
       const side = Math.max(5, (x.size * scale) / 2), cells = new Map(), hidden = [], r = x.size * scale * 0.4;
       const [x0, y0, x1, y1] = [Math.max(0, Math.floor(x.box[0] * scale - r)), Math.max(0, Math.floor(x.box[1] * scale - r)), Math.min(w, Math.ceil(x.box[2] * scale + r)), Math.min(h, Math.ceil(x.box[3] * scale + r))];
       for (let y = y0; y < y1; y++) for (let at = x0; at < x1; at++) {
-        const i = (y * w + at) * 4, own = marks[i + 3] === 255 && marks[i] === n + 1 && !beside.some((d) => marks[i + d + 3] === 255 && marks[i + d] !== n + 1);
+        const i = (y * w + at) * 4, own = marks[i + 3] === 255 && marks[i] === n + 1 && !beside.some((d) => marks[i + d + 3] === 255 && marks[i + d] !== n + 1)
+          && !x.within?.some((loops) => !encloses(loops, (at + 0.5) / scale, (y + 0.5) / scale)); // what a clip cuts off is not covered
         const apart = Math.max(Math.abs(seen[i] - behind[i]), Math.abs(seen[i + 1] - behind[i + 1]), Math.abs(seen[i + 2] - behind[i + 2]));
         if (!own && apart < 60) continue;
         const id = `${Math.floor(at / side)} ${Math.floor(y / side)}`, cell = cells.get(id) ?? { ink: 0, clear: 0 };

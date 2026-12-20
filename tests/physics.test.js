@@ -109,6 +109,36 @@ test('thrown things land on a floor, bounce and stay there', () => {
   assert.doesNotMatch(svg({ ...coin, y: 700, fly: { speed: 0, floor: 600 } }, 5), /NaN/);
 });
 
+test('thrown things of any shape touch the floor at every bounce and do not step', () => {
+  const FLOOR = 600, RATE = 120, spots = (svg) => [...svg.matchAll(/(?:<g transform="translate\([-\d.]+ ([-\d.]+)\)"[^>]*>)?<g transform="translate\(([-\d.]+) ([-\d.]+)\)(?:rotate\(([-\d.]+)\))?(?:scale\(([-\d.]+) [-\d.]+\))?"[^>]*><rect/g)];
+  const follow = (el, what, dur = 8) => {
+    const s = compileScene({ dur, size: [3840, 1080], el: [{ t: 'rect', x: 1500, y: 300, ...el }] }), ways = [];
+    for (let f = 0; f < (dur - 0.1) * RATE; f++) spots(s.svgAt(f / RATE)).forEach((m, i) => { const a = (Number(m[4] ?? 0) * Math.PI) / 180, y = Number(m[3]) + Number(m[1] ?? 0); (ways[i] ??= []).push([y, y + ((el.w * Math.abs(Math.sin(a)) + el.h * Math.abs(Math.cos(a))) / 2) * Number(m[5] ?? 1), Number(m[4] ?? 0)]); });
+    assert.ok(ways.length, what);
+    for (const q of ways) {
+      assert.ok(Math.max(...q.map((r) => r[1])) < FLOOR + 0.6, `${what} sinks`); assert.ok(Math.abs(q.at(-1)[1] - FLOOR) < 0.1, `${what} rests at ${q.at(-1)[1]}`);
+      for (let i = 2; i < q.length; i++) {
+        const before = q[i - 1][0] - q[i - 2][0], now = q[i][0] - q[i - 1][0]; assert.ok(now - Math.max(0, before) < 2, `${what} drops by ${now} in one step`);
+        if (before > 0.8 && now < -0.8) assert.ok(FLOOR - Math.max(q[i - 2][1], q[i - 1][1], q[i][1]) < 8, `${what} bounces in the air`);
+      }
+    }
+    return ways.map((q) => q.at(-1));
+  };
+  const fly = { speed: 600, angle: -70, floor: FLOOR, bounce: 0.4 };
+  for (const [w, h, spin] of [[120, 30, 360], [30, 120, 200], [300, 20, 45], [100, 50, -500]]) { const [[, , rot]] = follow({ w, h, spin, rot: 15, fly }, `${w}x${h} spin ${spin}`); assert.equal(((rot % 180) + 180) % 180, w > h ? 0 : 90, 'it ends on a long side'); }
+  follow({ w: 100, h: 50, spin: 300, fly: { ...fly, spread: 60 }, rep: { n: 12, jit: [0, 30] } }, 'copies'); follow({ w: 120, h: 12, turn: true, fly: { ...fly, spread: 60 }, rep: { n: 8 } }, 'copies that point where they fly');
+  follow({ w: 60, h: 60, k: { 0: { s: 0.2 }, 4: { s: 1.5 } }, fly }, 'one that grows');
+});
+
+test('thrown things can land on something higher, and a throw that is too weak gets a note', () => {
+  const scene = (el) => compileScene({ dur: 8, el: [{ t: 'circle', id: 'ball', r: 10, x: 300, y: 650, fill: '#fff', ...el }] }), y = (s, t) => Number(/translate\([-\d.]+ ([-\d.]+)\)/.exec(s.svgAt(t))[1]);
+  const shelf = scene({ fly: { speed: 900, angle: -70, floor: 400 } }); assert.deepEqual([y(shelf, 0), y(shelf, 7.9)], [650, 390]); assert.ok(y(shelf, 0.1) > 560); assert.deepEqual(shelf.warnings, []);
+  const weak = scene({ fly: { speed: 200, angle: -70, floor: 400 } }); assert.match(weak.warnings.join(), /"ball" is thrown too slowly to get up to its "floor" at y 400/); assert.equal(y(weak, 0), 650);
+  assert.equal(y(scene({ y: 598, fly: { speed: 100, angle: 0, floor: 600 } }), 5), 590, 'what touches the floor at the start stands on it');
+  const turned = (text) => /translate\([-\d.]+ ([-\d.]+)\)/.exec(compileScene({ dur: 9, el: [{ t: 'text', text, n: 1234567, size: 60, rot: 90, x: 300, y: 300, fly: { speed: 100, floor: 600 } }] }).svgAt(8))[1]; assert.equal(turned('{n}'), turned('1,234,567'));
+  assert.match(compileScene({ dur: 4, el: [{ t: 'circle', id: 'a', r: 20, x: 300, y: 300, in: 'fade 4.5', rep: { n: 3, jit: [50, 0, 1] } }] }).warnings.join(), /"a" never appears; check its position, opacity and times/);
+});
+
 test('thrown things fly in an arc, each copy its own way', () => {
   const at = (el, t, dur = 6) => compileScene({ dur, el: [el] }).svgAt(t), dot = { t: 'circle', r: 5 }, rad = Math.PI / 180;
   const place = (t, { speed = 700, angle = -90, g = 900 } = {}) => ({ x: 640 + speed * Math.cos(angle * rad) * t, y: 600 + speed * Math.sin(angle * rad) * t + (g * t * t) / 2 });

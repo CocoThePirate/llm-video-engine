@@ -74,7 +74,10 @@ export function lightGlows(svg, smallest = SMALLEST) {
     for (let at = svg.indexOf(ref); at >= 0; at = svg.indexOf(ref, at + 1)) {
       const open = svg.indexOf('>', at) + 1, end = svg.startsWith('<g ', svg.lastIndexOf('<', at)) ? closing(svg, open) : -1;
       if (end < 0 || bytes + cost > BUDGET) continue;
-      const inner = svg.slice(open, end), made = picture(inner, /"#w/.test(inner) ? all() : defs, [x, y, w, h], size, Number(sd), flood);
+      const inner = svg.slice(open, end);
+      // What a clip hides can lie many times the size of this small picture away from it, and resvg panics on that.
+      if (inner.includes(' clip-path="')) continue;
+      const made = picture(inner, /"#w/.test(inner) ? all() : defs, [x, y, w, h], size, Number(sd), flood);
       used.set(made.id, made.image);
       bytes += cost;
       // On a see-through group the filter also limits its layer to what is in view. Without that limit resvg

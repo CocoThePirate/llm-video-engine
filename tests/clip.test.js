@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { Resvg } from '@resvg/resvg-js';
 import { compileScene } from '../src/scene.js';
 import { parsePath } from '../src/path.js';
@@ -23,6 +24,20 @@ test('clip: only what is inside the shape is drawn', () => {
   assert.equal(parsePath('rect 200 100 500')[0].segs.length >= 4, true); assert.throws(() => parsePath('rect 1 2 3 4'), /1 to 3 numbers/);
 });
 
+test('clip: large and turned layers outside the picture do not crash the renderer', () => {
+  // A crash there ends the whole process, so it is tried in another one.
+  const scenes = [
+    { dur: 1, size: [300, 1920], el: [{ t: 'group', x: 490.7, y: 1511.9, glow: '24.3 #0ff', el: [{ t: 'group', x: 655, s: 0.5, rot: 174.6, el: [{ t: 'group', x: 1886, clip: 'heart 150', s: 1.7, rot: -24.9, el: [{ t: 'rect', w: 285.2, h: 625.7, clip: 'circle 218.4', s: 4.7 }] }] }] }] },
+    { dur: 1, size: [300, 1920], el: [{ t: 'group', x: 185.6, y: 1767.6, clip: 'heart 150', o: 0.5, el: [{ t: 'group', y: -766, s: 4.8, rot: -21.8, el: [{ t: 'group', clip: 'heart 150', el: [{ t: 'rect', w: 881.6, h: 246.5 }] }] }] }] },
+    { dur: 1, size: [300, 1920], el: [{ t: 'group', clip: 'circle 213.2', glow: '31 #0ff', el: [{ t: 'group', y: 955.9, s: 2.4, el: [{ t: 'path', d: 'star 5 120', y: 699.8, clip: 'circle 333.7', s: 5.5 }, { t: 'group', s: 3.7, el: [{ t: 'path', d: 'star 5 120' }] }] }] }] },
+    { dur: 1, size: [2000, 100], el: [{ t: 'group', clip: 'rect 269.6 648.9 12.3', glow: '36.8 #0ff', s: 1.1, el: [{ t: 'group', y: -597.6, o: 0.6, el: [{ t: 'group', y: 709.1, clip: 'heart 150', glow: '29.3 #0ff', shadow: '8.2 -17.5 17.4 #0005', s: 5.6, el: [{ t: 'rect', w: 379.1, h: 155.3 }] }] }] }] },
+    { dur: 1, size: [1920, 300], el: [{ t: 'group', o: 0.52, s: 5.58, rot: -15.95, glow: '20.58 #0ff', el: [{ t: 'group', x: 400, y: 360, shadow: '0 10 16 #0005', el: [{ t: 'rect', w: 340, h: 520 }, { t: 'group', x: -30, y: -50, clip: 'rect 220 340 14', el: [{ t: 'rect', w: 220, h: 340, fill: '#123' }] }] }] }] },
+  ];
+  const code = `import { compileScene } from ${JSON.stringify(new URL('../src/scene.js', import.meta.url).href)}; import { renderPng } from ${JSON.stringify(new URL('../src/raster.js', import.meta.url).href)}; import { lightGlows } from ${JSON.stringify(new URL('../src/glow.js', import.meta.url).href)};
+    for (const s of ${JSON.stringify(scenes)}) for (const scale of [0.1, 0.25, 1]) { const svg = compileScene(s).svgAt(0, scale); renderPng(svg); renderPng(lightGlows(svg, 0.8)); } console.log('drawn');`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 60_000 }); assert.equal(r.stdout.trim(), 'drawn', r.stderr.slice(0, 300));
+});
+
 test('clip: a thing falls until its visible part touches the floor', () => {
   const y = (clip) => Number(/translate\(320 ([-\d.]+)\)/.exec(make({ t: 'group', x: 320, y: 50, fall: { floor: 300, bounce: 0, squash: 0 }, ...(clip && { clip }), el: [{ t: 'rect', w: 100, h: 200 }] }).svgAt(3.9))[1]);
   assert.equal(y(), 200); assert.equal(y('rect 100 100'), 250);
@@ -36,6 +51,31 @@ test('clip: notes know what is cut off', async () => {
   assert.match(warn({ t: 'group', x: 320, y: 180, clip: 'rect 120 100', el: [R, { t: 'circle', id: 'far', r: 9, x: 200 }] }).join(), /"far" never appears/);
   // Two texts at the same place in two windows do not overlap when only one of them is in view.
   const hidden = { t: 'group', x: 320, y: 180, clip: 'rect 300 50', el: [{ ...line(2), id: 'below' }, R] }; assert.doesNotMatch(warn([hidden, { ...line(0), id: 'top', x: 320, y: 300, fill: '#f80' }]).join(), /overlap/);
+});
+
+test('clip: notes inside wrappers, copies and round shapes', async () => {
+  const make2 = (clip, el) => make({ t: 'group', x: 320, y: 180, clip, el }), text = (text, more) => ({ t: 'text', id: 'words', text, size: 30, ...more });
+  const deep = [{ t: 'group', el: [{ t: 'rect', w: 50, h: 50 }, { t: 'circle', id: 'far', r: 9, y: 120 }] }]; assert.match(make2('rect 120 100', deep).warnings.join(), /"far" never appears/);
+  const copies = make2('rect 120 300', [text('Message number', { y: -80, rep: { n: 3, y: 80 } })]).warnings; assert.equal(copies.length, 1); assert.match(copies[0], /"words" is cut off by the "clip"/);
+  const low = make2('circle 130', [{ t: 'circle', r: 130, fill: '#123' }, text('Message number', { y: 95, fill: '#fff' })]); assert.match(low.warnings.join(), /"words" is cut off by the "clip"/); assert.deepEqual(await hardToRead(low), [], 'nothing covers it');
+  const good = make2('circle 130', [{ t: 'circle', r: 130, fill: '#123' }, text('Message', { fill: '#fff' })]); assert.deepEqual([...good.warnings, ...await hardToRead(good)], []);
+});
+
+test('clip: a rounded rectangle opens from nothing as one, and a curve lands with its edge', () => {
+  const d = make({ ...R, x: 320, y: 180, clip: 'rect 0 200 30', k: { 2: { clip: 'rect 300 200 30', e: 'lin' } } }).svgAt(1); assert.equal(/<clipPath[^>]*><path d="([^"]*)"/.exec(d)[1].match(/C/g).length, 8);
+  const lowest = (el) => Number(/translate\(320 ([-\d.]+)\)/.exec(make({ t: 'rect', w: 300, h: 300, x: 320, y: 50, clip: 'M-80 0Q0 160 80 0Z', fall: { floor: 300, bounce: 0, squash: 0 } }).svgAt(3.9))[1]);
+  assert.ok(Math.abs(lowest() + 80 - 300) < 0.5, String(lowest()));
+});
+
+test('clip: a tail does not depend on which frame was drawn first', () => {
+  const s = () => make({ t: 'group', clip: 'circle 5', trail: 0.5, k: { 0: { x: 50, y: 180 }, 4: { x: 600, clip: 'circle 80', e: 'lin' } }, el: [R] }), [a, b] = [s(), s()]; a.svgAt(0.1); assert.equal(a.svgAt(3), b.svgAt(3));
+});
+
+test('clip: long content neither stops the renderer nor hides a fade', async () => {
+  const at = (el, t, x, y) => pixels({ t: 'group', x: 320, y: 180, clip: 'rect 300 300 20', ...el }, t)(x, y);
+  assert.ok(Math.abs(at({ in: 'fade 0 1', el: [{ t: 'rect', w: 200, h: 9000, fill: '#fff' }] }, 0.5, 320, 180) - 128) < 4);
+  const list = { el: [{ t: 'group', k: { 0: { y: 0 }, 4: { y: -5000, e: 'lin' } }, el: [{ t: 'rect', w: 300, h: 6600, y: 3150, fill: '#246' }, ...Array.from({ length: 60 }, (_, i) => ({ t: 'rect', w: 260, h: 90, y: i * 110, o: 0.8, fill: '#fff' }))] }] };
+  for (const t of [0, 2, 4]) { at(list, t, 320, 180); await new Promise((r) => setImmediate(r)); }
 });
 
 test('clip: inside it the picture is the same as without it, outside is only the background', async () => {

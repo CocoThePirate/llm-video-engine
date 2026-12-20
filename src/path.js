@@ -47,8 +47,9 @@ const SHAPES = {
   ellipse: (w, h) => ellipse(w / 2, h / 2),
   rect: (w, h = w, corner = 0) => {
     const x = w / 2, y = h / 2, r = Math.min(Math.abs(corner), Math.abs(x), Math.abs(y));
-    if (!(r > 0)) return polyPath([[-x, -y], [x, -y], [x, y], [-x, y]]);
-    const arc = (to) => `A${r} ${r} 0 0 1 ${to}`, [a, b] = [Math.abs(x), Math.abs(y)];
+    if (!(r > 0) && !(Math.abs(corner) > 0)) return polyPath([[-x, -y], [x, -y], [x, y], [-x, y]]);
+    // With a corner it keeps its eight parts at width or height 0 too, so that it opens as a rounded rectangle.
+    const arc = (to) => (r > 0 ? `A${r} ${r} 0 0 1 ${to}` : `L${to}`), [a, b] = [Math.abs(x), Math.abs(y)];
     return parsePath(`M${r - a} ${-b}H${a - r}${arc(`${a} ${r - b}`)}V${b - r}${arc(`${a - r} ${b}`)}H${r - a}${arc(`${-a} ${b - r}`)}V${r - b}${arc(`${r - a} ${-b}`)}Z`);
   },
   ngon: (n, r) => ngon(n, r),
@@ -221,8 +222,27 @@ export function pointAt(d, p) {
   return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, angle: (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI };
 }
 
+/** Whether a point lies inside loops of points, counted the way the renderer fills them. */
+export function encloses(loops, x, y) {
+  let turns = 0;
+  for (const loop of loops) for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    const [ax, ay] = loop[j], [bx, by] = loop[i]; if ((ay <= y) === (by <= y)) continue;
+    if (((bx - ax) * (y - ay) - (x - ax) * (by - ay) > 0) === (by > ay)) turns += by > ay ? 1 : -1;
+  }
+  return turns !== 0;
+}
+/** How far a point is from the edge of such loops. */
+export function edgeDistance(loops, x, y) {
+  let least = Infinity;
+  for (const loop of loops) for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    const [ax, ay] = loop[j], u = loop[i][0] - ax, v = loop[i][1] - ay, f = Math.min(1, Math.max(0, ((x - ax) * u + (y - ay) * v) / (u * u + v * v || 1)));
+    least = Math.min(least, Math.hypot(ax + u * f - x, ay + v * f - y));
+  }
+  return least;
+}
+
 const centre = (p) => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
-const area = (p) => p.reduce((s, q, i) => { const r = p[(i + 1) % p.length]; return s + q[0] * r[1] - r[0] * q[1]; }, 0);
+export const area = (p) => p.reduce((s, q, i) => { const r = p[(i + 1) % p.length]; return s + q[0] * r[1] - r[0] * q[1]; }, 0);
 
 const morphCache = new Map();
 const MORPH_POINTS = 180; // divisible by 3, 4, 5, 6, 9, 10 so regular shapes keep their corners

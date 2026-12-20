@@ -86,7 +86,7 @@ for (let id = only ?? 0; only === undefined ? Date.now() < end : id === only; id
     changes.push(`${key}=${JSON.stringify(value)}`);
   }
   // Everything inside one see-through, glowing and often oversized group: the layers that upset the renderer.
-  if (rnd() < 0.1 && Array.isArray(scene.el)) { const wrap = { t: 'group', o: between(0.1, 0.9), s: between(0.5, 12), ...(rnd() < 0.3 && { rot: between(-180, 180) }), ...(rnd() < 0.1 && { skew: between(-60, 60) }), ...(rnd() < 0.8 ? { glow: `${between(8, 40)} #0ff` } : { blur: between(1, 20) }) }; scene.el = [{ ...wrap, el: scene.el }]; if (rnd() < 0.3) scene.size = pick([[1920, 300], [300, 1200], [720, 1280]]); changes.push(`size ${scene.size}`, `wrapped in ${JSON.stringify(wrap)}`); }
+  if (rnd() < 0.1 && Array.isArray(scene.el)) { const wrap = { t: 'group', o: between(0.1, 0.9), s: between(0.5, 12), ...(rnd() < 0.3 && { rot: between(-180, 180) }), ...(rnd() < 0.3 && { clip: sensible.clip() }), ...(rnd() < 0.1 && { skew: between(-60, 60) }), ...(rnd() < 0.8 ? { glow: `${between(8, 40)} #0ff` } : { blur: between(1, 20) }) }; scene.el = [{ ...wrap, el: scene.el }]; if (rnd() < 0.3) scene.size = pick([[1920, 300], [300, 1200], [720, 1280]]); changes.push(`size ${scene.size}`, `wrapped in ${JSON.stringify(wrap)}`); }
   // The same elements as one or more scenes of a longer video. Drawn last, so other cases keep their numbers.
   if (rnd() < 0.15 && Array.isArray(scene.el)) {
     const { dur, bg, el, cam, ...top } = scene, way = () => (rnd() < 0.1 ? pick(junk) : `${pick('cut fade left right rise drop zoom blur pop spin'.split(' '))} ${between(0, 0.8)}`);

@@ -1,7 +1,7 @@
 // Scene compiler: validates the compact JSON spec and turns any time t into an SVG string.
 import { makeTrack, paintParts, parseColor, toHex, EASES } from './tween.js';
 import { NAMED } from './colors.js';
-import { parsePath, pathLength, pointAt, toD } from './path.js';
+import { area, edgeDistance, encloses, parsePath, pathLength, pointAt, toD } from './path.js';
 import { esc, FONTS, joinedScript, layoutPieces, suitFont, textRuns, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, parseFly, planFall, planFly } from './physics.js';
@@ -219,16 +219,11 @@ function compileElement(spec, where, ctx) {
     node.fly = parseFly(spec.fly, name, problems);
     node.trail ??= node.fly?.trail;
     if (spec.fall !== undefined || spec.along !== undefined) problems.push(`${name}: use only one of fly, fall and along`);
-    if (node.fly) node.flight = planFly(node.fly);
     if (node.fly?.floor !== undefined && tracks.y) problems.push(`${name}: use either fly with a floor or keyed y, not both`);
-    else if (node.fly?.floor !== undefined && ready && !problems.length) {
-      // How deep it can fall depends on its size when it lands, and that moment on how deep it falls: found in two steps.
-      const { y } = propsAt(node, 0);
-      for (let step = 0; step < 2; step++) {
-        const t = node.flight.rest; node.body = bodyAt(t);
-        node.drop = node.fly.floor - y - bottomOf(node, propsAt(node, t), node.body); node.flight = planFly(node.fly, 0.5, 0, node.drop);
-      }
-      node.ground = node.fly.floor;
+    else if (node.fly && ready && !problems.length) {
+      node.flight = throwOf(node, 0.5, 0);
+      if (node.flight.rest !== undefined && node.children) { node.body = bodyAt(node.flight.rest); node.lows = node.poses = undefined; node.flight = throwOf(node, 0.5, 0); }
+      if (node.flight.missed) ctx.notes.push(`${called} is thrown too slowly to get up to its "floor" at y ${node.fly.floor}, so it falls past it; give it more speed or a lower floor`);
     }
   }
   if (spec.fall !== undefined) {
@@ -281,11 +276,11 @@ function timeNotes(nodes, dur) {
       const own = Number(n.spec.at) || 0, start = base + own, comes = start + (n.enter?.start ?? 0);
       if (n.again && n.spec.loop < end - start - 0.1) n.again();
       if (n.rep) ; // the wrapper of a copy has the name of the element, but no entrance
-      else if (start > 0 && n.enter?.start > 0 && comes >= end) { if (!lates.has(n.where)) lates.set(n.where, { time: num(comes), from: own > 0 ? 'its "at"' : `the "at" of the ${around} around it` }); } else lates.set(n.where, undefined);
-      if (n.children) walk(n.children, start, end, n.rep || own <= 0 ? around : n.type === 'use' ? '"use"' : 'group');
+      else if (start > 0 && n.enter?.start > 0 && n.enter.start < end && comes >= end) { if (!lates.has(n.where)) lates.set(n.where, { time: num(comes), from: own > 0 ? 'its "at"' : around }); } else lates.set(n.where, undefined);
+      if (n.children) walk(n.children, start, end, own <= 0 ? around : n.rep ? 'the delay that "rep" gives it' : `the "at" of the ${n.type === 'use' ? '"use"' : 'group'} around it`);
     }
   };
-  walk(nodes, 0, dur, 'group');
+  walk(nodes, 0, dur, 'its "at"');
   return lates;
 }
 
@@ -339,14 +334,47 @@ function repeatWithValues(s, where, ctx) {
 
 const REP = ['n', 'x', 'y', 'cols', 'rot', 's', 'at', 'jit'];
 /** Wrap copies in groups that shift, turn, scale and delay each one. */
-const toss = (fly, side, slow, drop) => ({ toss: [side, slow], drop, flight: planFly(fly, side, slow, drop) });
+const toss = (node, side, slow, sink = node.sink ?? 0) => ({ toss: [side, slow], sink, flight: throwOf(node, side, slow, sink) });
+
+/** How far an element reaches below its origin. When only its angle and size change, that is looked up: 500 turning cards ask 60 times a second. */
+const SHAPING = ['sx', 'sy', 'skew', 'px', 'py', 'r', 'w', 'h', 'd', 'pts', 'text', 'size', 'n', 'weight', 'ls', 'clip', 'wrap'];
+const changes = (node, names) => names.some((k) => node.tracks[k] || node.osc.some(([o]) => o === k));
+function lowOf(node, p) {
+  node.lows ??= changes(node, SHAPING) ? 'free' : Array.from({ length: 181 });
+  if (node.lows === 'free' || p.s < 0) return bottomOf(node, p, node.body);
+  const at = (((p.rot % 360) + 360) % 360) / 2, i = Math.min(179, Math.floor(at)), low = (j) => (node.lows[j] ??= bottomOf(node, { ...p, s: 1, rot: j * 2 }, node.body));
+  return p.py + p.s * ((at === i ? low(i) : low(i) + (low(i + 1) - low(i)) * (at - i)) - p.py);
+}
+/** The flight of one copy. With a floor, what turns ends on one of its sides, on a long one if it has any. */
+function throwOf(node, side, slow, sink = 0) {
+  const { fly } = node; if (fly.floor === undefined) return planFly(fly, side, slow);
+  const moves = Boolean(node.spec.turn) || changes(node, [...SHAPING, 's', 'rot', 'spin']) || Boolean(node.spec.spin), still = { ...node, flight: undefined, still: true }, ground = fly.floor - sink;
+  // All copies look alike at the same time, so they share what is worked out for it.
+  const poses = (node.poses ??= new Map()), pose = (t) => { const k = moves ? Math.round(t * 120) : 0; if (!poses.has(k)) poses.set(k, propsAt(still, k / 120)); return poses.get(k); };
+  const { y, spin } = pose(0), plan = (turned, lift) => {
+    const depth = (t, way) => { const p = pose(t), low = ground - y - lowOf(node, { ...p, rot: p.rot + turned(t) + (p.turn ? way : 0) }); return lift ? Math.max(0, low) : low; };
+    depth.fixed = !moves; return planFly(fly, side, slow, depth);
+  };
+  const box = (rot) => bounds(node, { ...pose(0), rot }, matrixOf({ ...pose(0), rot }, 0, 0), node.body) ?? [0, 0, 0, 0], high = (b) => b[3] - b[1];
+  // What already touches the floor stands on it. What starts well below has to get up to it.
+  const fit = (turned) => { const f = plan(turned); return f.missed && ground - y - lowOf(node, pose(0)) > -Math.max(1, high(box(pose(0).rot))) - Math.abs(sink) ? Object.assign(plan(turned, true), { lifted: true }) : f; };
+  let flight = fit((t) => (spin ? spin * t : 0)), turn;
+  if (spin && flight.rest !== undefined) {
+    const [lying, upright] = [high(box(0)), high(box(90))], [step, first] = node.type === 'text' ? [360, 0] : lying < upright * 0.8 ? [180, 0] : upright < lying * 0.8 ? [180, 90] : [90, 0];
+    const was = pose(flight.rest).rot, all = first + step * Math.round((was + spin * flight.rest - first) / step) - was;
+    // It turns until it rests, and when it rests depends on how it turns.
+    for (let i = 0; i < 8 && flight.rest !== undefined && !(Math.abs(flight.rest - turn?.until) < 1e-3); i++) { turn = { all, until: flight.rest }; flight = fit((t) => turnedBy(turn, t)); }
+  }
+  return Object.assign(flight, { ground, turn, moves: moves || flight.lifted });
+}
+const turnedBy = ({ all, until }, t) => (until > 0 ? (all * Math.min(Math.max(0, t), until)) / until : all);
 const scatters = (node) => (node.fly ? node.fly.spread !== 0 : Boolean(node.children?.some(scatters)));
 /** The same element with everything in it that is thrown at random thrown in another way. */
 function throwAgain(node, i, level = 0) {
   if (!scatters(node)) return node;
   if (!node.fly) return { ...node, children: node.children.map((c) => throwAgain(c, i, level + (node.rep ? 1 : 0))) };
   const [side, slow] = node.toss ?? [0.5, 0];
-  return { ...node, ...toss(node.fly, (side + i * [0.5698402910, 0.7320508076, 0.4142135624, 0.2360679775][level % 4]) % 1, (slow + i * [0.7548776662, 0.6457513111, 0.3166247904, 0.6055512755][level % 4]) % 1, node.drop) };
+  return { ...node, ...toss(node, (side + i * [0.5698402910, 0.7320508076, 0.4142135624, 0.2360679775][level % 4]) % 1, (slow + i * [0.7548776662, 0.6457513111, 0.3166247904, 0.6055512755][level % 4]) % 1) };
 }
 function repeat(nodes, rep, where, ctx) {
   const { n, x = 0, y = 0, cols, rot = 0, s = 1, at = 0, jit = [] } = rep || {};
@@ -368,7 +396,7 @@ function repeat(nodes, rep, where, ctx) {
     let dy = row * y + (jit[1] || 0) * rand(i, 2);
     // Directions are spread evenly but in no order, or copies that start one after another would sweep from side to side.
     const sink = rot || s !== 1 ? 0 : dy;
-    if (node.fly) node = { ...node, thrown: true, ...toss(node.fly, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2, node.drop - sink), ground: node.ground - sink };
+    if (node.fly) node = { ...node, thrown: true, ...toss(node, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2, sink) };
     // Falling and thrown copies start at different heights but share one floor.
     if (node.fallFrom && dy && !rot && s === 1) { node = { ...node, fall: node.fallFrom(dy) }; dy = 0; }
     return {
@@ -544,7 +572,8 @@ function tracePath(d) {
  */
 function bounds(node, p, m, body) {
   const b = fullBounds(node, p, m, body);
-  return b && p.clip !== undefined ? meet(b, mapBox(clipOf(p).box, m)) : b;
+  // The box in clipOf goes round the handles of curves, which lie outside them. What lands has to touch with the curve itself.
+  return b && p.clip !== undefined ? meet(b, mapBox(boxOf(clipOf(p).loops().flat()), m)) : b;
 }
 function fullBounds(node, p, m, body) {
   const { type } = node;
@@ -612,23 +641,20 @@ function propsAt(node, t, lead = 0, quick) {
   if (p.left !== undefined) p.x = p.left - (p.px - (p.w / 2 + p.px) * Math.abs(p.s * p.sx));
   // What lands stops turning, on one of its sides.
   const down = node.flight?.rest;
-  if (p.spin) p.rot += down === undefined ? p.spin * run : down && (Math.round((p.spin * down) / 90) * 90 * Math.min(run, down)) / down;
+  if (p.spin && !node.still) p.rot += node.flight?.turn ? turnedBy(node.flight.turn, run) : p.spin * run;
   if (p.along) {
     const q = pointAt(p.along, p.p ?? 0);
     p.x += q.x; p.y += q.y;
     if (p.turn) p.rot += q.angle;
   }
+  if (node.type === 'text' && !quick) { p.text = formatText(p); const { font, weight } = suitFont(p.text, p); p.font = font; p.weight = weight; }
   if (node.flight) {
     const f = node.flight(Math.max(0, t));
     p.x += f.x; p.y += f.y;
     if (p.turn) p.rot += f.angle;
-    if (down !== undefined && node.ground !== undefined) {
-      // A corner that turns downwards does not go through the floor either.
-      const low = quick?.low ?? bottomOf(node, p, node.body), most = node.ground - low; if (quick) quick.low = low;
-      p.y = f.down ? most : Math.min(p.y, most);
-    }
+    // A corner that turns downwards does not go through the floor either. On its way up to a higher floor it may pass that.
+    if (down !== undefined && node.flight.moves && t >= node.flight.from) { const most = node.flight.ground - lowOf(node, p); p.y = f.down ? most : Math.min(p.y, most); }
   }
-  if (node.type === 'text' && !quick) { p.text = formatText(p); const { font, weight } = suitFont(p.text, p); p.font = font; p.weight = weight; }
   if (node.fall) {
     const f = node.fall(t);
     if (p.rot || p.skew) p.land = [f.sx, f.sy]; else { p.sx *= f.sx; p.sy *= f.sy; }
@@ -718,16 +744,21 @@ const meet = (a, b) => { const c = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), 
 /** The shape that `clip` cuts with, in the element's own coordinates. */
 function clipOf(p) {
   const subs = typeof p.clip === 'string' ? parsePath(p.clip) : p.clip.subs;
-  return { d: toD(subs), box: pointsOf('path', { d: { subs } }).reduce((b, [x, y]) => union(b, [x, y, x, y]), undefined) ?? [0, 0, 0, 0] };
+  return { d: toD(subs), box: boxOf(pointsOf('path', { d: { subs } })), loops: () => subs.map((s) => tracePath({ subs: [s] })) };
 }
-/** An element and, when it is only the wrapper of a copy, what is in it. */
-const named = (n) => (n.rep ? [n, ...named(n.children[0])] : [n]);
+const boxOf = (points) => points.reduce((b, [x, y]) => union(b, [x, y, x, y]), undefined) ?? [0, 0, 0, 0];
 /** Texts inside a clip: those outside it are not there, and those it cuts are neither judged as a whole nor beyond its edge. */
-function clipTexts(canvas, from, box) {
-  if (!canvas.texts) return;
+function clipTexts(canvas, from, clip, m) {
+  if (!canvas.texts || canvas.texts.length <= from) return;
+  const box = mapBox(clip.box, m), loops = clip.loops().map((l) => l.map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]));
+  // A circle or star cuts corners off that its box does not. The box around turned text says nothing about that.
+  const round = Math.abs(m[1]) + Math.abs(m[2]) < 1e-6 && loops.flat().length < 4000 && Math.abs(loops.reduce((s, l) => s + area(l), 0)) / 2 < 0.95 * (box[2] - box[0]) * (box[3] - box[1]);
+  const outside = (b) => Math.max(...[0, 0.25, 0.5, 0.75, 1].flatMap((f) => [[b[0] + (b[2] - b[0]) * f, b[1]], [b[0] + (b[2] - b[0]) * f, b[3]], [b[0], b[1] + (b[3] - b[1]) * f], [b[2], b[1] + (b[3] - b[1]) * f]]).map(([x, y]) => (encloses(loops, x, y) ? 0 : edgeDistance(loops, x, y))));
   const kept = canvas.texts.splice(from).filter((x) => {
     const inside = meet(x.box, box); if (!inside) return false;
-    const over = Math.max(box[0] - x.box[0], box[1] - x.box[1], x.box[2] - box[2], x.box[3] - box[3]);
+    let over = Math.max(box[0] - x.box[0], box[1] - x.box[1], x.box[2] - box[2], x.box[3] - box[3]);
+    if (round && over <= 2) { const far = outside(x.box); if (far > Math.max(2, x.size * 0.15)) over = far; }
+    (x.within ??= []).push(loops);
     if (over > 2) { x.whole = false; x.cut = { over: Math.max(over, x.cut?.over ?? 0), at: [x.box[0] - box[0], x.box[1] - box[1]] }; }
     x.box = inside; return true;
   });
@@ -788,13 +819,25 @@ function layer(tf, inner, p, box, m, parent, canvas, pad, defs, shadowInside) {
   // two numbers, which glow.js leaves alone.
   const across = Math.hypot(m[0], m[1]), along = Math.hypot(m[2], m[3]), turned = Math.abs(m[1]) > 0.05 * across || Math.abs(m[2]) > 0.05 * along;
   const exact = Math.abs(m[0] * m[2] + m[1] * m[3]) > 0.35 * across * along || (turned && Math.abs(across - along) > 0.05 * Math.max(across, along)) || (shadowInside && (turned || m[0] < 0 || m[3] < 0));
-  const nested = / (?:opacity|filter)="/.test(inner), cut = filterBox(box, m, canvas, reach, pad, false, nested), own = effects(p, defs, cut, undefined, exact), limited = !own && see && reachesOut(b, canvas);
+  const nested = / (?:opacity|filter|clip-path)="/.test(inner), cut = filterBox(box, m, canvas, reach, pad, false, nested), own = effects(p, defs, cut, undefined, exact), limited = !own && see && reachesOut(b, canvas);
   if (!(own ? cut !== box : limited) || !back || (Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9)) return `<g transform="${tf}"${see}${own || (limited ? layerLimit(box, m, canvas, pad, defs) : '')}>${inner}</g>`;
   const still = [1, 0, 0, 1, 0, 0], matrix = (q) => `matrix(${q.map((v) => Number(v.toPrecision(10))).join(' ')})`;
   // The renderer scales effects by these two factors, whatever the angle.
   const scale = [Math.hypot(m[0], m[2]), Math.hypot(m[1], m[3])];
   const region = own ? effects(p, defs, filterBox(b, still, canvas, reach * zoomOf(m), pad, false, nested), scale, exact) : layerLimit(b, still, canvas, pad, defs);
   return `<g transform="${matrix(back)}"${see}${region}><g transform="${matrix(parent)}${tf}">${inner}</g></g>`;
+}
+
+/**
+ * A clip is a layer to the renderer, so it must not start far outside the picture either. The renderer makes it as large as
+ * all that is in it, `whole`, and not as what the clip leaves of that, so its area is then given. A turned one is cut in screen directions.
+ */
+function clipped(inner, d, box, whole, m, canvas, pad, defs) {
+  const cutter = (tf = '') => ` clip-path="${defs.add(`<clipPath id="ID"><path${tf} d="${d}"/></clipPath>`)}"`, b = mapBox(box, m), back = reachesOut(mapBox(whole, m), canvas) && invert(m);
+  if (!back) return `<g${cutter()}>${inner}</g>`;
+  if (Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9) return `<g${cutter()}${layerLimit(box, m, canvas, pad, defs)}>${inner}</g>`;
+  const matrix = (q) => ` transform="matrix(${q.map((v) => Number(v.toPrecision(10))).join(' ')})"`;
+  return `<g${matrix(back)}${cutter(matrix(m))}${layerLimit(b, [1, 0, 0, 1, 0, 0], canvas, pad, defs)}><g${matrix(m)}>${inner}</g></g>`;
 }
 
 function layerLimit(box, m, canvas, pad, defs) {
@@ -1079,9 +1122,10 @@ function audit(scene) {
     canvas.texts = []; canvas.alpha = 1; canvas.seen = seen;
     renderSvg(scene, (dur * (i + 0.5)) / samples, 1, canvas);
     const texts = canvas.texts.filter((x) => x.alpha > 0.6);
+    const nth = new Map(); // copies share one node, and each stands in a place of its own
     for (const x of texts) {
-      const c = cutting.get(x.node) ?? { x, still: true, over: 0, at: x.cut?.at };
-      c.still &&= Boolean(x.cut) && Math.hypot(x.cut.at[0] - c.at[0], x.cut.at[1] - c.at[1]) < 3; c.over = Math.max(c.over, x.cut?.over ?? 0); cutting.set(x.node, c);
+      const n = nth.get(x.node) ?? 0, key = `${x.node.where} ${n}`, c = cutting.get(key) ?? { x, still: true, over: 0, at: x.cut?.at }; nth.set(x.node, n + 1);
+      c.still &&= Boolean(x.cut) && Math.hypot(x.cut.at[0] - c.at[0], x.cut.at[1] - c.at[1]) < 3; c.over = Math.max(c.over, x.cut?.over ?? 0); cutting.set(key, c);
     }
     for (const x of texts) {
       for (const words of [short(x), x.text.slice(0, 24)]) places.set(words, (places.get(words) ?? new Set()).add(x.node.where));
@@ -1124,7 +1168,8 @@ function audit(scene) {
   for (const { seen: n, cut, worst, x, fits, looks } of clipped.values()) if (cut >= n / 2) fits && gliding(looks, cut) ? passed.push(name(x)) : out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
   if (passed.length) out.push(`${passed.length > 1 ? 'texts' : 'text'} ${passed.slice(0, 6).join(', ')} ${passed.length > 6 ? `and ${passed.length - 6} more ` : ''}${passed.length > 1 ? 'are' : 'is'} cut off by the frame edge most of the time, because the camera is moving past; let it arrive first and rest there (key the same x and y twice), or show the text later`);
   // A list that scrolls is cut by its window now and then. Text that stands still and is always cut was not meant to be.
-  for (const { x, still, over } of cutting.values()) if (still) out.push(`text ${name(x)} is cut off by the "clip" around it, by ${Math.round(over)}px; make the clip larger or the text smaller`);
+  const worst = new Map(); for (const c of cutting.values()) if (c.still && c.over > (worst.get(c.x.node)?.over ?? 0)) worst.set(c.x.node, c);
+  for (const { x, over } of worst.values()) out.push(`text ${name(x)} is cut off by the "clip" around it, by ${Math.round(over)}px; make the clip larger or the text smaller`);
   // Copies made by rep or use share one original, which counts as shown when any copy is. Children
   // are only listed when their parent shows, because otherwise the parent is the thing to fix.
   const shown = new Map(), visited = new Set();
@@ -1199,7 +1244,9 @@ function tailOf(node, t, parent, canvas, camera, colours, lead, pad, past) {
   if (isWaiting(node, t, lead)) return null;
   const lt = localTime(spec, t, lead), p = propsAt(node, lt, lead);
   if (!applyPresets(p, node.enter, node.exit, lt) || p.o <= 0.01) return null;
-  const size = node.children ? (node.extent ??= bounds(node, p, [1, 0, 0, 1, 0, 0])) : bounds(node, p, [1, 0, 0, 1, 0, 0]); if (!size) return null;
+  let size = node.children ? (node.extent ??= fullBounds(node, p, [1, 0, 0, 1, 0, 0])) : bounds(node, p, [1, 0, 0, 1, 0, 0]);
+  if (size && node.children && p.clip !== undefined) size = meet(size, clipOf(p).box); // not kept, as it can change
+  if (!size) return null;
   // Circles and rectangles are as wide in the middle as their box. Other shapes are not, and the tail would stick out beside them.
   const thin = node.type === 'line' && (p.fill === undefined || /^\s*none\s*$/i.test(p.fill)), full = ['circle', 'ellipse', 'rect'].includes(node.type) ? 1 : 0.5;
   const stroke = strokeOf(node, p, colours.sw), wide = Math.min(size[2] - size[0], size[3] - size[1]) * full;
@@ -1267,16 +1314,17 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, p
     const passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke, sw: own('sw'), dash: own('dash'), cap: own('cap') };
     // A child just outside the frame still matters when this group's glow, blur or shadow reaches in.
     const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
-    const { part, loose, eye } = canvas, moved = node.camera && cameraFor(node.camera, lt);
+    const { part, loose, eye, window } = canvas, moved = node.camera && cameraFor(node.camera, lt);
     if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; if (node.loose) canvas.loose = node; canvas.eye = cam?.m ?? eye; }
+    if (clip && canvas.seen) { const w = mapBox(clip.box, full); canvas.window = (window ? meet(window, w) : w) ?? [0, 0, 0, 0]; }
     const before = node.length ? undefined : pastOf(node, past, lead); // a scene that slides in leaves no tails
     for (const c of node.children) {
-      const fresh = clip && canvas.seen && named(c).filter((n) => !canvas.seen.has(n)), texts = canvas.texts?.length, r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach, before);
+      const texts = canvas.texts?.length, r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach, before);
       if (!r) continue;
-      if (clip && !meet(r.box, clip.box)) { for (const n of fresh ?? []) canvas.seen.delete(n); if (canvas.texts) canvas.texts.length = texts; continue; }
+      if (clip && !meet(r.box, clip.box)) { if (canvas.texts) canvas.texts.length = texts; continue; }
       inner += r.svg; box = union(box, r.box);
     }
-    canvas.alpha = alpha; canvas.part = part; canvas.loose = loose; canvas.eye = eye;
+    canvas.alpha = alpha; canvas.part = part; canvas.loose = loose; canvas.eye = eye; canvas.window = window;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
     if (p.fill === undefined && p.stroke === undefined) {
@@ -1302,13 +1350,13 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, p
   }
   if (!inner) return null;
   if (clip) {
-    clipTexts(canvas, firstText, mapBox(clip.box, full));
-    if (!(box = meet(box, clip.box))) return null;
-    inner = `<g clip-path="${defs.add(`<clipPath id="ID"><path d="${clip.d}"/></clipPath>`)}">${inner}</g>`; // inside the glow and shadow, which then follow the cut shape
+    clipTexts(canvas, firstText, clip, full);
+    const whole = box; if (!(box = meet(box, clip.box)) || !onScreen(grow(box, effectReach(p)), full, canvas, pad)) return null;
+    inner = clipped(inner, clip.d, box, whole, full, canvas, pad, defs); // inside the glow and shadow, which then follow the cut shape
   }
   box = grow(box, effectReach(p));
   if (!onScreen(box, full, canvas, pad)) return null;
-  if (canvas.seen && onScreen(box, full, canvas)) canvas.seen.add(node);
+  if (canvas.seen && onScreen(box, full, canvas) && (!canvas.window || meet(mapBox(box, full), canvas.window))) canvas.seen.add(node);
   let tf = `translate(${num(p.x + p.px)} ${num(p.y + p.py)})`;
   if (p.land) tf += `scale(${num(p.land[0])} ${num(p.land[1])})`;
   if (p.rot) tf += `rotate(${num(p.rot)})`;
