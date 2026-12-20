@@ -950,13 +950,16 @@ function shortBackdrops(scene) {
 function audit(scene) {
   // Looks are at most 0.13 s apart up to 40 s, so a note does not depend on how long the rest of the video is.
   const { W, H, dur } = scene, samples = Math.max(60, Math.ceil(Math.min(300, dur * 7.5, 60_000 / scene.shapes))), clipped = new Map(), overlaps = new Map(), seen = new Set();
-  const name = (x) => `"${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}"`;
+  // A title "Pulse One" and the same words on the watch below it: then the place in the scene tells which is meant.
+  const short = (x) => (x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24), places = new Map();
+  const name = (x) => `"${short(x)}"${places.get(short(x))?.size > 1 ? ` (${x.node.where})` : ''}`;
   for (let i = 0; i < samples; i++) {
     const canvas = [W, H];
     canvas.texts = []; canvas.alpha = 1; canvas.seen = seen;
     renderSvg(scene, (dur * (i + 0.5)) / samples, 1, canvas);
     const texts = canvas.texts.filter((x) => x.alpha > 0.6);
     for (const x of texts) {
+      for (const words of [short(x), x.text.slice(0, 24)]) places.set(words, (places.get(words) ?? new Set()).add(x.node.where));
       if (x.box[2] < 0 || x.box[3] < 0 || x.box[0] > W || x.box[1] > H) continue; // waiting off stage is fine
       const over = Math.max(-x.box[0], -x.box[1], x.box[2] - W, x.box[3] - H), c = clipped.get(x.node) ?? { seen: 0, cut: 0, worst: 0, x };
       c.seen++;
@@ -971,7 +974,7 @@ function audit(scene) {
       // Measured against one line, because lines that run into each other cannot be read however many there are.
       const size = (t) => ((t.box[2] - t.box[0]) * (t.box[3] - t.box[1]) * 0.7) / ((t.lines - 1) * 1.15 + 0.7);
       if (w > 0 && h > 0 && (w * h) / Math.min(size(p), size(q)) > 0.12) {
-        const key = `${name(p)} and ${name(q)}`, o = overlaps.get(key) ?? { count: 0, from: (dur * i) / samples };
+        const key = `${short(p)}\n${p.node.where}\n${short(q)}\n${q.node.where}`, o = overlaps.get(key) ?? { p, q, count: 0, from: (dur * i) / samples };
         o.count++; overlaps.set(key, o);
       }
     }
@@ -979,7 +982,7 @@ function audit(scene) {
   for (const t of ownMoments(scene, seen)) { const canvas = [W, H]; canvas.seen = seen; renderSvg(scene, t, 1, canvas); }
   const out = [];
   for (const { seen: n, cut, worst, x } of clipped.values()) if (cut >= n / 2) out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
-  for (const [pair, o] of overlaps) if (o.count > 1 && (o.count * dur) / samples > 0.3) out.push(`texts ${pair} overlap from about ${o.from.toFixed(1)}s`);
+  for (const o of overlaps.values()) if (o.count > 1 && (o.count * dur) / samples > 0.3) out.push(`texts ${name(o.p)} and ${name(o.q)} overlap from about ${o.from.toFixed(1)}s`);
   // Copies made by rep or use share one original, which counts as shown when any copy is. Children
   // are only listed when their parent shows, because otherwise the parent is the thing to fix.
   const shown = new Map(), visited = new Set();

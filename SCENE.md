@@ -63,7 +63,7 @@ For cards and other groups, names starting with `$` fill placeholders anywhere i
  {"dur":5,"bg":"#a63","in":"left 0.6","sfx":{"0":"whoosh"},"el":[{"t":"text","text":"Pour it","x":640,"y":360}]}]}
 ```
 
-**Counters:** text `"{n} sold"` with `"n":0,"k":{"2":{"n":1200}}` counts up (or down) and adds commas; `{n:1}` shows one decimal.
+**Counters:** text `"{n} sold"` with `"n":0,"k":{"2":{"n":1200}}` counts up (or down) and adds commas; `{n:1}` shows one decimal. A score that jumps needs `"e":"hold"` in that key.
 
 **Follow a path:** `"along":"M100 500Q640 100 1180 500"` with `p` keyed 0 to 1; `"turn":true` faces the direction of travel. Draw vehicles and animals facing the way they move: for travel to the left, draw them facing right and mirror the group with `"sx":-1`. The path is added to `x y`, so leave those out when it uses screen coordinates. A long group leaves the line in curves, so let each wagon of a train follow the path itself, one behind the other: `"rep":{"n":4,"at":0.4}` on the wagon, with `"e":"lin"` for `p`. All copies wait and stop at the same point, so let the path begin and end outside the picture.
 
