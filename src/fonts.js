@@ -26,6 +26,7 @@ const EXTRA = [
   [/[^\u0000-\u024f\u2000-\u206f\u20ac\u2122]/, ['seguisym.ttf', 'seguiemj.ttf']],
   [/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/, ['msyh.ttc', 'YuGothM.ttc']],
   [/[\u1100-\u11ff\uac00-\ud7af]/, ['malgun.ttf']],
+  [/[\u0900-\u0dff]/, ['Nirmala.ttc', 'Nirmala.ttf']],
 ];
 const choices = new Map();
 
@@ -96,6 +97,10 @@ export function wrapText(text, p) {
   });
 }
 
+// Letters of these scripts join or run right to left, so they cannot be placed one by one.
+export const joinedScript = (text) => /[\u0590-\u08ff\u0900-\u0dff\ufb1d-\ufefc]/.test(text);
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /** Place each character or word of a block relative to its (x, y) origin. */
 export function layoutPieces(text, p, unit) {
   const lines = wrapText(text, p), lh = p.size * 1.15, pieces = [];
@@ -103,7 +108,7 @@ export function layoutPieces(text, p, unit) {
     const total = textWidth(line, p), y = p.size * 0.35 - ((lines.length - 1) * lh) / 2 + row * lh;
     const x0 = { l: 0, r: -total }[p.anchor] ?? -total / 2;
     let prefix = '';
-    for (const part of unit === 'word' ? line.split(/(?<= )/) : [...line]) {
+    for (const part of unit === 'word' ? line.split(/(?<= )/) : Array.from(graphemes.segment(line), (g) => g.segment)) {
       const x = textWidth(prefix, p);
       prefix += part;
       if (part.trim()) pieces.push({ text: part.trimEnd(), x: x0 + x, y, w: textWidth(part.trimEnd(), p) });

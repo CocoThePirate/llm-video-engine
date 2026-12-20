@@ -1,7 +1,7 @@
 // Scene compiler: validates the compact JSON spec and turns any time t into an SVG string.
 import { makeTrack, parseColor, EASES } from './tween.js';
 import { parsePath, pathLength, pointAt, toD } from './path.js';
-import { esc, fontAttrs, FONTS, layoutPieces, textWidth, wrapText } from './fonts.js';
+import { esc, fontAttrs, FONTS, joinedScript, layoutPieces, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
 import { checkAudio } from './audio.js';
@@ -137,7 +137,7 @@ function compileElement(spec, where, ctx) {
   }
   if (spec.split !== undefined && !['char', 'word'].includes(spec.split)) problems.push(`${name}.split must be "char" or "word"`);
   const unit = spec.split ?? (node.enter?.name === 'type' ? 'char' : undefined);
-  if (type === 'text' && unit && !COUNTER.test(spec.text) && typeof spec.text === 'string' && !tracks.text) {
+  if (type === 'text' && unit && !COUNTER.test(spec.text) && !joinedScript(spec.text) && typeof spec.text === 'string' && !tracks.text) {
     node.size0 = tracks.size ? tracks.size(0) : spec.size ?? DEFAULTS.size;
     node.pieces = layoutPieces(spec.text, { ...DEFAULTS, ...spec, size: node.size0 }, unit);
     // Typing spreads the characters over the preset's duration; other presets overlap.
@@ -220,7 +220,7 @@ export function compileScene(input) {
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack, target };
-  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, warnings: findClippedText(scene), svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, get warnings() { return audit(scene); }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 // "{n}" shows the animated number n; "{n:1}" keeps one decimal.
@@ -435,29 +435,41 @@ function renderPieces(node, p, t, defs, m, canvas) {
   }).join('');
 }
 
-/** Text cut off by the frame is the mistake a language model cannot see, so report it. */
-function findClippedText(scene) {
-  const warnings = [];
-  for (const node of scene.nodes) {
-    if (node.type !== 'text') continue;
-    let seen = 0, cut = 0, worst = 0;
-    for (let i = 0; i < 24; i++) {
-      const t = (scene.dur * (i + 0.5)) / 24, { spec } = node, c = cameraAt(scene, t);
-      if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) continue;
-      const p = propsAt(node, t - (spec.at ?? 0));
-      if (p.o < 0.6 || p.rot || c.rot) continue;
-      const z = p.depth ? Math.max(0.01, 1 + (c.s - 1) * p.depth) : 1;
-      const x = scene.W / 2 + z * (p.x - scene.W / 2 - (c.x - scene.W / 2) * p.depth);
-      const w = Math.max(...wrapText(p.text, p).map((l) => textWidth(l, p))) * Math.abs(p.s * p.sx) * z;
-      const left = x - ({ l: 0, r: w }[p.anchor] ?? w / 2);
-      if (left + w < 0 || left > scene.W) continue; // fully off screen is deliberate
-      const over = Math.max(-left, left + w - scene.W);
-      seen++;
-      if (over > 2) { cut++; worst = Math.max(worst, over); }
+/**
+ * Report mistakes a language model cannot see: text that is cut off or overlaps other text, and
+ * elements that never show. Works on real screen positions, so groups and cameras are included.
+ */
+function audit(scene) {
+  const { W, H, dur } = scene, samples = 60, clipped = new Map(), overlaps = new Map(), seen = new Set();
+  const name = (x) => `"${x.id ?? x.text.slice(0, 24)}"`;
+  for (let i = 0; i < samples; i++) {
+    const canvas = [W, H];
+    canvas.texts = []; canvas.alpha = 1; canvas.seen = seen;
+    renderSvg(scene, (dur * (i + 0.5)) / samples, 1, canvas);
+    const texts = canvas.texts.filter((x) => x.alpha > 0.6);
+    for (const x of texts) {
+      if (x.box[2] < 0 || x.box[3] < 0 || x.box[0] > W || x.box[1] > H) continue; // waiting off stage is fine
+      const over = Math.max(-x.box[0], -x.box[1], x.box[2] - W, x.box[3] - H), c = clipped.get(x.node) ?? { seen: 0, cut: 0, worst: 0, x };
+      c.seen++;
+      if (over > 2) { c.cut++; c.worst = Math.max(c.worst, over); }
+      clipped.set(x.node, c);
     }
-    if (cut && cut >= seen / 2) warnings.push(`text "${node.spec.id ?? String(node.spec.text).slice(0, 20)}" runs ${Math.round(worst)}px past the frame edge; reduce size or set wrap`);
+    for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) {
+      const p = texts[a], q = texts[b];
+      if (p.text === q.text) continue; // stacking the same words is a deliberate effect
+      const w = Math.min(p.box[2], q.box[2]) - Math.max(p.box[0], q.box[0]), h = Math.min(p.box[3], q.box[3]) - Math.max(p.box[1], q.box[1]);
+      const size = (t) => (t.box[2] - t.box[0]) * (t.box[3] - t.box[1]);
+      if (w > 0 && h > 0 && (w * h) / Math.min(size(p), size(q)) > 0.12) {
+        const key = `${name(p)} and ${name(q)}`, o = overlaps.get(key) ?? { count: 0, from: (dur * i) / samples };
+        o.count++; overlaps.set(key, o);
+      }
+    }
   }
-  return warnings;
+  const out = [];
+  for (const { seen: n, cut, worst, x } of clipped.values()) if (cut >= n / 2) out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
+  for (const [pair, o] of overlaps) if ((o.count * dur) / samples > 0.3) out.push(`texts ${pair} overlap from about ${o.from.toFixed(1)}s`);
+  scene.nodes.forEach((n, i) => { if (!seen.has(n)) out.push(`${n.spec.id ? `"${n.spec.id}"` : `el ${i}`} never appears; check its position, opacity and times`); });
+  return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more`] : out;
 }
 
 /** Returns { svg, box } with the box in the parent's coordinates, or null when nothing shows. */
@@ -474,9 +486,18 @@ function renderNode(node, t, defs, parent, canvas, camera) {
   let inner, box;
   if (node.children) {
     inner = '';
+    const alpha = canvas.alpha;
+    if (canvas.texts) canvas.alpha *= p.o;
     for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas); if (r) { inner += r.svg; box = union(box, r.box); } }
+    canvas.alpha = alpha;
   } else {
     box = outline(node.type, p);
+    if (node.type === 'text' && canvas.texts) {
+      const q = { ...DEFAULTS };
+      const showing = !node.pieces || applyPresets(q, node.enter, node.exit, lt, (node.pieces.length / 2) * node.stagger);
+      const lines = wrapText(p.text, p).length, trimmed = [box[0] + p.size * 0.35, box[1] + p.size * (0.35 + 0.2), box[2] - p.size * 0.35, box[3] - p.size * (0.35 + 0.2)];
+      if (lines && showing) canvas.texts.push({ node, id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
+    }
     if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
     if (!onScreen(grow(box, effectReach(p)), full, canvas)) return null;
     inner = node.pieces ? renderPieces(node, p, lt, defs, full, canvas) : shape(node.type, p, defs);
@@ -484,6 +505,7 @@ function renderNode(node, t, defs, parent, canvas, camera) {
   if (!inner) return null;
   box = grow(box, effectReach(p));
   if (!onScreen(box, full, canvas)) return null;
+  canvas.seen?.add(node);
   let tf = `translate(${num(p.x)} ${num(p.y)})`;
   if (p.rot) tf += `rotate(${num(p.rot)})`;
   if (p.skew) tf += `skewX(${num(p.skew)})`;
@@ -492,7 +514,7 @@ function renderNode(node, t, defs, parent, canvas, camera) {
   return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, box)}>${inner}</g>`, box: mapBox(box, local) };
 }
 
-function renderSvg(scene, t, scale = 1) {
+function renderSvg(scene, t, scale = 1, canvas = [scene.W * scale, scene.H * scale]) {
   const { W, H } = scene, defs = new Defs(), c = cameraAt(scene, t);
   const still = c.x === W / 2 && c.y === H / 2 && c.s === 1 && !c.rot;
   // depth 0 is pinned to the screen (titles), 1 moves with the world, between is distant background.
@@ -503,6 +525,6 @@ function renderSvg(scene, t, scale = 1) {
     return { m: place(W / 2, H / 2, -c.rot, 0, z, z, px, py), tf: `translate(${num(W / 2)} ${num(H / 2)})scale(${num(z)})${c.rot ? `rotate(${num(-c.rot)})` : ''}translate(${num(-px)} ${num(-py)})` };
   };
   const back = `<rect width="${W}" height="${H}" fill="${paint(scene.bgTrack(t), defs)}"/>`;
-  const body = scene.nodes.map((n) => renderNode(n, t, defs, [scale, 0, 0, scale, 0, 0], [W * scale, H * scale], camera)?.svg ?? '').join('');
+  const body = scene.nodes.map((n) => renderNode(n, t, defs, [scale, 0, 0, scale, 0, 0], canvas, camera)?.svg ?? '').join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(W * scale)}" height="${Math.round(H * scale)}" viewBox="0 0 ${W} ${H}">${defs}${back}${body}</svg>`;
 }

@@ -104,6 +104,7 @@ export async function renderStills(spec, times, dir, { scale = 1 } = {}) {
 /** Render a few moments into one small JPEG contact sheet (at most 720px wide). */
 export async function previewSheet(spec, { times, output } = {}) {
   const scene = compileScene(spec);
+  const warnings = scene.warnings;
   const at = times ?? Array.from({ length: 6 }, (_, i) => Number(((scene.dur * (i + 0.5)) / 6).toFixed(2)));
   const cols = at.length > 1 ? 2 : 1, scale = Math.min(1, 720 / cols / scene.W);
   const out = resolve(output || join(ROOT, 'output', `preview.jpg`));
@@ -112,7 +113,7 @@ export async function previewSheet(spec, { times, output } = {}) {
     timeout: 60_000,
     feed: (write) => rasterize(spec, at, write, { scale, workers: Math.min(4, at.length) }),
   });
-  return { path: out, times: at, layout: 'left to right, then down', ...(scene.warnings.length && { notes: scene.warnings }) };
+  return { path: out, times: at, layout: 'left to right, then down', ...(warnings.length && { notes: warnings }) };
 }
 
 async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, model = 'rife-v4.6' }) {

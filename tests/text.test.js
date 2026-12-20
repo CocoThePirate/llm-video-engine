@@ -54,7 +54,8 @@ test('type reveals characters one by one; split staggers entry', () => {
 test('clipped text is reported; fitting, off-screen and wrapped text is not', () => {
   const warn = (el) => compileScene({ dur: 2, el: [el] }).warnings;
   assert.match(warn(text({ size: 400 }))[0], /past the frame edge/);
-  for (const ok of [text(), text({ size: 120, text: 'a long line that needs several rows to fit', wrap: 1100 }), text({ x: -2000 })]) assert.deepEqual(warn(ok), []);
+  for (const ok of [text(), text({ size: 120, text: 'a long line that needs several rows to fit', wrap: 1100 }), text({ k: { 0: { x: -2000 }, 2: { x: 640 } } })]) assert.deepEqual(warn(ok), []);
+  assert.deepEqual(warn(text({ x: -2000 })), ['"x" never appears; check its position, opacity and times']);
 });
 
 test('bad preset and split values are explained', () => {
@@ -72,4 +73,25 @@ test('loading only the needed font files draws exactly the same text', async () 
     assert.ok(Buffer.compare(want, got) === 0, `${font} ${weight} differs`);
   }
   assert.throws(() => svg(text({ font: 'Papyrus' }), 0), /font must be sans, serif, mono, display/);
+});
+
+test('warnings cover nested text, overlaps and elements that never show, without false alarms', () => {
+  const warn = (el, top) => compileScene({ dur: 4, el, ...top }).warnings.join('\n');
+  const a = text({ id: 'a', text: 'First line' }), b = text({ id: 'b', text: 'Second line', y: 370 });
+  assert.match(warn([a, b]), /"a" and "b" overlap/);
+  assert.equal(warn([a, { ...b, y: 450 }]), '');
+  assert.equal(warn([{ ...a, out: 'fade 1.8 0.4' }, { ...b, in: 'fade 1.9 0.4' }]), '', 'a quick crossfade is fine');
+  assert.equal(warn([a, { ...a, id: 'echo', x: 646 }]), '', 'stacked copies are an effect');
+  assert.match(warn([{ t: 'group', x: 1200, y: 100, el: [text({ id: 'in', x: 0, y: 0 })] }]), /"in" runs \d+px past/);
+  assert.match(warn([a], { cam: { x: 900, s: 2 } }), /past the frame edge/);
+  assert.equal(warn([{ ...a, depth: 0 }], { cam: { x: 900, s: 2 } }), '', 'pinned text ignores the camera');
+  assert.match(warn([a, { t: 'circle', r: 9, id: 'lost', x: -500 }]), /"lost" never appears/);
+  assert.match(warn([a, { t: 'circle', r: 9, id: 'late', x: 99, y: 99, in: 'pop 9' }]), /"late" never appears/);
+});
+
+test('letters that must stay together are not split', () => {
+  const n = (t) => count(svg(text({ text: t, in: 'type 0 1' }), 2));
+  assert.equal(n('👨‍👩‍👧e\u0301x'), 3);
+  assert.equal(n('مرحبا'), 1);
+  assert.equal(n('नमस्ते'), 1);
 });
