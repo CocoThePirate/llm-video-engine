@@ -63,33 +63,103 @@ export function fontsFor(svg) {
 // Text that comes back is therefore turned into outlines once and reused. Rounding in the outline can shift a few edge pixels by an
 // invisible amount (at most 18 of 921,600 values in the tests); everything else is identical.
 const TEXT = /<text([^>]*)>([^<]*)<\/text>/g, SHAPE = /^(?:x|y|xml:space|font-[a-z]+|text-anchor|letter-spacing)$/;
-const outlines = new Map(); // key -> outline, or 1 when seen once, or null when it has to stay text
+const outlines = new Map(); // text without its position -> outline, or 1 when seen once, or null when it has to stay text
+const placed = new Map(); // text with its position -> finished path
 
-/** Replace text seen before with its outline. Text that changes every frame is left alone, as converting it would not pay. */
+/** Outlines of several texts from one call, so that fonts load once: the path data of each, '' if empty, or null if it is not a plain outline. */
+function trace(texts) {
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${texts.map((t, i) => t.replace('<text', `<text id="t${i}"`)).join('')}</svg>`;
+  const made = new Resvg(source, { font: fontsFor(source) }).toString(), PATH = /<path fill="#ffffff" stroke="none" d="([^"]*)"\/>/g;
+  return texts.map((_, i) => {
+    const body = made.includes(`<g id="t${i}"/>`) ? '' : new RegExp(`<g id="t${i}">([^]*?)</g>`).exec(made)?.[1];
+    return body !== undefined && !body.replace(PATH, '').trim() ? [...body.matchAll(PATH)].map((m) => m[1]).join('') : null;
+  });
+}
+
+/** Path data as a list, or null if it holds anything that cannot simply be moved and scaled. */
+const readPath = (d) => (d === null || /[^MLQCZ\d\s.e-]/.test(d) ? null : d.match(/[MLQCZ]|-?[\d.]+(?:e-?\d+)?/g) ?? []);
+/** Add a path to out, scaled by k and moved. Few decimals would tip edges that lie exactly between two pixels. */
+function movePath(out, path, k, x, y) {
+  let odd = false;
+  for (const v of path) if (v >= 'A') out.push(v); else { out.push(Math.round((Number(v) * k + (odd ? y : x)) * 1e6) / 1e6); odd = !odd; }
+  return out;
+}
+const asPath = (out) => (out.length ? `<path d="${out.join(' ')}"/>` : '');
+
+// A counter shows a new text in every frame, and loading fonts for each was most of its cost. Digits are
+// always the same shapes though, so a text with numbers is put together from its digits and the stretches between them.
+const NUMBERS = /^(?=.*\d)[\x20-\x7e\u00a0-\u00ac\u00ae-\u017f\u2013\u2014\u2018-\u201e\u2022\u2026\u20ac\u2122]*$/;
+const DIGITS = [...'0123456789'], digitShapes = new Map();
+const partsOf = (text) => text.match(/\d|\D+/g);
+
+/** Where each part of a text with numbers starts, at 100px, and the width of them all. Neighbours are measured in pairs, for their kerning. */
+function placeParts(parts, attrs) {
+  const joints = parts.slice(1).map((next, i) => [parts[i].at(-1), next[0]]), need = new Set(['|', ...parts.map((t) => `${t}|`), ...joints.flatMap(([a, b]) => [`${a}|`, `${b}|`, `${a}${b}|`])]);
+  let missing = [...need].filter((t) => !cache.has(`${attrs}|${t}`));
+  if (missing.length) {
+    if (missing.some((t) => /^\d+\|$/.test(t))) missing = [...new Set([...missing, ...DIGITS.flatMap((a) => [`${a}|`, ...DIGITS.map((b) => `${a}${b}|`)])])];
+    // The bar is always the last thing on the right.
+    trace(missing.map((t) => `<text xml:space="preserve" font-size="100"${attrs} fill="#fff">${esc(t)}</text>`)).forEach((d, i) => {
+      const xs = (d?.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).filter((_, k) => k % 2 === 0);
+      if (xs.length) cache.set(`${attrs}|${missing[i]}`, xs.reduce((m, x) => Math.max(m, Number(x)), -Infinity));
+    });
+  }
+  const bar = rightEdge('|', attrs), advance = (t) => rightEdge(`${t}|`, attrs) - bar, starts = [0];
+  parts.forEach((t, i) => { const [a, b] = joints[i] ?? []; starts.push(starts[i] + advance(t) + (a === undefined ? 0 : advance(a + b) - advance(a) - advance(b))); });
+  return starts;
+}
+
+/** The outline of a text element holding numbers, or undefined if it has to stay text. */
+function outlineNumbers(attrs, text) {
+  const plain = text.replace(/&#(\d+);/g, (_, c) => String.fromCodePoint(c)), face = / font-family="[^"]*" font-weight="\d+"(?: font-style="italic")?/.exec(attrs)?.[0];
+  if (!face || !NUMBERS.test(plain)) return undefined;
+  const get = (name) => new RegExp(` ${name}="([^"]*)"`).exec(attrs)?.[1], size = Number(get('font-size')), gap = Number(get('letter-spacing') ?? 0), parts = partsOf(plain);
+  const missing = [...new Set(parts)].filter((t) => !digitShapes.has(`${face}|${t}`));
+  if (missing.length) {
+    if (digitShapes.size > 3000) { digitShapes.clear(); return outlineNumbers(attrs, text); }
+    trace(missing.map((t) => `<text xml:space="preserve" x="0" y="0" font-size="100"${gap ? ` letter-spacing="0"` : ''}${face} fill="#fff">${esc(t)}</text>`)).forEach((d, i) => {
+      digitShapes.set(`${face}|${missing[i]}`, readPath(missing[i].trim() ? d : ''));
+    });
+  }
+  const shapes = parts.map((t) => digitShapes.get(`${face}|${t}`));
+  // Inside a stretch, letter spacing would have to move every letter, so those are drawn as text.
+  if (!(size > 0) || shapes.includes(null) || (gap && parts.some((t) => t.length > 1))) return undefined;
+  const starts = placeParts(parts, face), k = size / 100, width = starts.at(-1) * k + gap * (parts.length - 1);
+  const x0 = Number(get('x') ?? 0) - ({ middle: width / 2, end: width }[get('text-anchor')] ?? 0), y0 = Number(get('y') ?? 0), out = [];
+  shapes.forEach((shape, i) => movePath(out, shape, k, x0 + starts[i] * k + gap * i, y0));
+  return asPath(out);
+}
+
+/** Replace text seen before with its outline, and numbers at once. Other text that changes every frame is left alone, as converting it would not pay. */
 export function outlineText(svg) {
   if (!svg.includes('<text')) return svg;
   if (outlines.size > 3000) outlines.clear();
-  const wanted = new Map(), parts = new Map();
+  if (placed.size > 500) placed.clear();
+  const wanted = new Set(), parts = new Map();
   for (const [whole, attrs, text] of svg.matchAll(TEXT)) {
     if (parts.has(whole)) continue;
     const all = attrs.match(/[\w:-]+="[^"]*"/g) ?? [], isShape = (a) => SHAPE.test(a.slice(0, a.indexOf('=')));
-    const key = `<text ${all.filter(isShape).join(' ')} fill="#fff">${text}</text>`, known = outlines.get(key);
-    parts.set(whole, { key, rest: all.filter((a) => !isShape(a)).join(' ') });
-    if (known === undefined) outlines.set(key, 1); else if (known === 1) wanted.set(key, `t${wanted.size}`);
+    // Without its position, because a word beside a counter moves as the number gets wider.
+    const shapeOf = all.filter(isShape), key = `<text ${shapeOf.filter((a) => !/^[xy]=/.test(a)).join(' ')} fill="#fff">${text}</text>`, full = `${shapeOf.join(' ')}>${text}`;
+    const part = { key, full, rest: all.filter((a) => !isShape(a)).join(' '), at: ['x', 'y'].map((n) => Number(new RegExp(` ${n}="([^"]*)"`).exec(attrs)?.[1] ?? 0)) };
+    parts.set(whole, part);
+    if (placed.has(full)) continue;
+    const number = /\d/.test(text) ? outlineNumbers(attrs, text) : undefined;
+    if (number !== undefined) { placed.set(full, number); continue; }
+    const known = outlines.get(key);
+    if (known === undefined) outlines.set(key, 1); else if (known === 1) wanted.add(key);
   }
   if (wanted.size) {
-    const source = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${[...wanted].map(([key, id]) => key.replace('<text', `<text id="${id}"`)).join('')}</svg>`;
-    const PATH = /<path fill="#ffffff" stroke="none" (d="[^"]*")\/>/g;
-    const made = new Resvg(source, { font: fontsFor(source) }).toString();
-    for (const [key, id] of wanted) {
-      const body = made.includes(`<g id="${id}"/>`) ? '' : new RegExp(`<g id="${id}">([^]*?)</g>`).exec(made)?.[1];
-      // Only plain outlines are reused. Anything else, such as a picture glyph, stays as text.
-      outlines.set(key, body !== undefined && !body.replace(PATH, '').trim() ? [...body.matchAll(PATH)].map((m) => `<path ${m[1]}/>`).join('') : null);
-    }
+    // Only plain outlines are reused. Anything else, such as a picture glyph, stays as text.
+    const keys = [...wanted];
+    trace(keys).forEach((d, i) => outlines.set(keys[i], readPath(d)));
   }
   return svg.replace(TEXT, (whole) => {
-    const part = parts.get(whole), shape = part && outlines.get(part.key);
-    return typeof shape === 'string' ? `<g ${part.rest}>${shape}</g>` : whole;
+    const part = parts.get(whole);
+    if (!part) return whole;
+    let shape = placed.get(part.full);
+    if (shape === undefined && Array.isArray(outlines.get(part.key))) placed.set(part.full, (shape = asPath(movePath([], outlines.get(part.key), 1, ...part.at))));
+    return shape !== undefined ? `<g ${part.rest}>${shape}</g>` : whole;
   });
 }
 
@@ -198,7 +268,7 @@ function rightEdge(text, attrs) {
 /** Advance width in pixels. The trailing bar makes spaces and side bearings count. */
 export function textWidth(text, p) {
   if (!text) return 0;
-  const at100 = textRuns(text, p).reduce((sum, r) => sum + rightEdge(`${r.text}|`, r.attrs) - rightEdge('|', r.attrs), 0);
+  const at100 = textRuns(text, p).reduce((sum, r) => sum + (NUMBERS.test(r.text) ? placeParts(partsOf(r.text), r.attrs).at(-1) : rightEdge(`${r.text}|`, r.attrs) - rightEdge('|', r.attrs)), 0);
   // Spacing follows every visible character; a family emoji is one, though it is made of several.
   const count = !p.ls || /^[\x00-\x7e]*$/.test(text) ? text.length : [...graphemes.segment(text)].length;
   return (at100 * p.size) / 100 + count * p.ls;
