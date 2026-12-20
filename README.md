@@ -97,4 +97,5 @@ Vector mode streams frames straight to ffmpeg and writes no image files. RIFE mo
 
 - `src/scene.js` scene validation and drawing, `tween.js` easing and keyframes, `path.js` shapes and morphing, `presets.js`, `physics.js`, `fonts.js`, `audio.js`
 - `src/raster.js` parallel rendering, `pipeline.js` video output, `mcp.js` and `cli.js` entry points
+- `examples/` finished scenes to copy from: a chart, an explainer and a camera move
 - `benchmarks/` test scenes and timing history, `scripts/` benchmark, report and RIFE installer

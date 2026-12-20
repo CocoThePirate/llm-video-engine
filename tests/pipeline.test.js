@@ -55,7 +55,7 @@ test('hybrid mode runs real RIFE and cleans up its frames', { skip: !findRife() 
   const r = await createVideo(scene, { output: join(dir, 'h.mp4'), mode: 'hybrid' });
   assert.equal(r.mode, 'hybrid');
   assert.equal((await probe(r.path)).frames, 30);
-  assert.deepEqual(readdirSync(join(ROOT, 'interpolated')).filter((f) => f.startsWith('job-')), []);
+  assert.deepEqual(readdirSync(join(ROOT, 'interpolated')).filter((f) => f.startsWith(`job-${process.pid}-`)), []);
 });
 
 test('MCP server: small text replies, real file, useful errors, no overwriting', { timeout: 60_000 }, async () => {

@@ -1,0 +1,8 @@
+{"dur":10,"bg":"rad #0d1b3a #02030a","cam":{"follow":"earth","k":{"6":{"f":0,"s":1},"8":{"f":1,"s":3.5}}},"el":[
+{"id":"stars","t":"circle","r":1.5,"x":640,"y":360,"depth":0.1,"o":0.7,"rep":{"n":120,"jit":[700,420]}},
+{"id":"orbits","t":"circle","x":640,"y":360,"fill":"none","stroke":"#ffffff30","sw":2,"rep":{"vals":{"r":[100,155,225,300]}}},
+{"id":"sun","t":"circle","r":55,"x":640,"y":360,"fill":"rad #fff3a0 #ffa51f","glow":"25 #ff8c00"},
+{"id":"inner","t":"group","x":640,"y":360,"rep":{"vals":{"spin":[150,90,45],"el":[[{"t":"circle","r":7,"x":100,"fill":"#b5a79a"}],[{"t":"circle","r":12,"x":155,"fill":"#e8c07a"}],[{"t":"circle","r":10,"x":300,"fill":"#d1532c"}]]}}},
+{"id":"year","t":"group","x":640,"y":360,"spin":60,"el":[{"id":"earth","t":"group","x":225,"spin":200,"el":[{"t":"circle","r":15,"fill":"lin 45 #2a9d5c #3d8bfd"},{"t":"circle","r":4,"x":28,"fill":"#ddd"}]}]},
+{"id":"title","t":"text","text":"The inner solar system","size":46,"weight":700,"x":640,"y":60,"depth":0,"in":"fade 0.3"}
+]}

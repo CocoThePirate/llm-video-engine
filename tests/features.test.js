@@ -173,3 +173,10 @@ test('every JSON example in the guide is valid', async () => {
   assert.ok(blocks.length >= 2);
   for (const b of blocks) { const v = JSON.parse(b.trim().startsWith('{"dur"') ? b : `[${b}]`); assert.deepEqual(compileScene(Array.isArray(v) ? { dur: 4, el: v } : v).warnings, []); }
 });
+
+test('the example and benchmark scenes compile without warnings', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  for (const dir of ['../examples/', '../benchmarks/']) for (const f of readdirSync(new URL(dir, import.meta.url)).filter((n) => n.endsWith('.json'))) {
+    assert.deepEqual(compileScene(JSON.parse(readFileSync(new URL(dir + f, import.meta.url), 'utf8'))).warnings, [], f);
+  }
+});
