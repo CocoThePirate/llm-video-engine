@@ -64,7 +64,7 @@ server.registerTool('scene_guide', {
 
 server.registerTool('create_video', {
   title: 'Create video',
-  description: 'Render a sparse vector keyframe scene to a smooth MP4 locally. Returns the file path and render metrics.',
+  description: 'Render a sparse vector keyframe scene to a smooth MP4 locally. Returns the file path, render metrics and, if something looks wrong, notes: fix the scene and render again unless the effect is intended.',
   inputSchema: {
     scene,
     output: z.string().optional().describe('Output .mp4 path. A bare file name is saved in the engine output folder.'),
@@ -74,7 +74,7 @@ server.registerTool('create_video', {
 
 server.registerTool('preview_video', {
   title: 'Preview scene',
-  description: 'Quickly render a few moments of a scene into one small JPEG contact sheet to check composition. Returns the image path.',
+  description: 'Quickly render a few moments of a scene into one small JPEG contact sheet to check composition. Returns the image path and notes about problems such as unreadable or cut off text.',
   inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments.') },
 }, tool(({ scene: s, times }, signal) => job('preview', parse(s), { times }, signal)));
 
