@@ -21,13 +21,13 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 | line | `pts` [[x,y],...], `closed` |
 | path | `d`: SVG path data or a shorthand: `circle 80`, `ellipse 90 50`, `rect 200 100`, `ngon 6 80`, `star 5 100 45`, `heart 90`. Keying `d` morphs between any two shapes |
 | text | `text` (`\n` for lines), `size`, `weight`, `font` sans/serif/mono/display, `anchor` l/c/r, `ls`, `italic`, `wrap` max width in px, `split` char/word with `stagger` seconds |
-| group | `el` children, positioned relative to the group. `fill` and `stroke` apply to children that set neither |
+| group | `el` children, positioned relative to the group. `fill` and `stroke` on a group or `use` colour the children that set neither, and can be keyed |
 | use | `ref` a name in `defs`; `"defs":{"tree":[elements]}` |
 
 **All elements:** `id` (keep it stable), `x y`, `s` scale, `sx sy`, `rot` degrees, `skew`, `px py` pivot for `rot` and `s`, in the element's own coordinates (default 0 0, its centre; a 100px tall bar has its base at `"py":50`), `spin` degrees per second, `o` opacity, `fill`, `stroke`, `sw` stroke width, `dash` "12 8", `trim` 0-1 draws a line or path on, `blur`, `shadow` "dx dy blur color", `glow` "size color" (any shape, text or group).
 **Paint:** `#hex`, `#rrggbbaa`, `none`, `lin angle c1 c2 ...` (90 is top to bottom), `rad c1 c2 ...`.
 
-**Keyframes:** `"k":{"time":{changed props,"e":"ease"}}`. List only what changes; numbers, colours, `d` and `pts` all animate. `e` eases the move arriving at that key. Without `e`, motion starts and stops gently and flows through middle keys; use `"e":"lin"` for constant speed. A static value (`"x":200`) counts as a key at 0; otherwise a property holds its first key's value until then.
+**Keyframes:** `"k":{"time":{changed props,"e":"ease"}}`. List only what changes; numbers, colours, gradients of the same kind (also in `bg`), `d` and `pts` all animate. `e` eases the move arriving at that key. Without `e`, motion starts and stops gently and flows through middle keys; use `"e":"lin"` for constant speed. A static value (`"x":200`) counts as a key at 0; otherwise a property holds its first key's value until then.
 **Eases:** `lin in out io in3 out3 expo back bounce elastic hold`.
 
 **Enter and exit:** `"in":"pop 0.5 0.4"`, `"out":"fade 3 0.4"` = name, start, duration (default 0.5). Names: `fade pop rise drop left right zoom spin blur grow draw type` (`grow` rises from the base, for chart bars; `draw` animates `trim` for you). Hidden before `in` and after `out`; without `out` it stays. Both work on groups, so one preset moves or fades a whole group. With `split`, each piece follows in turn. Prefer these to keying `o` and `s` by hand.
@@ -43,10 +43,17 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 {"t":"text","x":240,"y":640,"size":28,"rep":{"x":200,"vals":{"text":["Mon","Tue","Wed"]}}}
 ```
 
+For cards and other groups, names starting with `$` fill placeholders anywhere inside the element:
+```json
+{"t":"group","x":260,"y":560,"in":"rise 0.5","rep":{"x":190,"at":0.15,"vals":{"$day":["Mon","Tue","Wed"],"$c":["#fd4","#fd4","#9bf"],"$deg":[24,23,15]}},"el":[
+ {"t":"rect","w":170,"h":170,"cr":20,"fill":"#0b1d3a66"},{"t":"text","text":"$day","size":28,"y":-55},
+ {"t":"circle","r":20,"fill":"$c"},{"t":"text","text":"$deg°","size":30,"y":55}]}
+```
+
 **Counters:** text `"{n} sold"` with `"n":0,"k":{"2":{"n":1200}}` counts up and adds commas; `{n:1}` shows one decimal.
 
 **Follow a path:** `"along":"M100 500Q640 100 1180 500"` with `p` keyed 0 to 1; `"turn":true` faces the direction of travel.
 
-**Time helpers** work on every element, including `use` and `group`: `at` delays its whole timeline (keys, `in`, `out`, `fall`, children), `loop` then repeats that timeline every n seconds. Key times count from `at` (and from the parent's `at`), so keep them shorter than `loop`. `show` [from,to] limits visibility and ignores the element's own `at` (a delay from `rep` or a parent does shift it), `osc` {"rot":[amplitude,period,phase,from,to]} adds a sway (last three optional; times in seconds).
+**Time helpers** work on every element, including `use` and `group`: `at` delays its whole timeline (keys, `in`, `out`, `fall`, children), `loop` then repeats that timeline every n seconds. Before `at` an element holds its first state, but a looping one stays hidden. Key times count from `at` (and from the parent's `at`), so keep them shorter than `loop`. `show` [from,to] limits visibility and ignores the element's own `at` (a delay from `rep` or a parent does shift it), `osc` {"rot":[amplitude,period,phase,from,to]} adds a sway (last three optional; times in seconds).
 
 **Camera** starts at the centre with zoom 1: `"cam":{"k":{"0":{"x":640},"5":{"x":1200,"s":1.3}}}`. `x y` is the point at screen centre, `s` zoom. `"follow":"earth"` keeps an element centred, even inside moving groups; key `f` from 0 to 1 to glide onto it: `"cam":{"follow":"earth","k":{"5":{"f":0,"s":1},"7":{"f":1,"s":3}}}`. Per element, `depth` 1 moves with the world, 0.3 is distant scenery, 0 is pinned to the screen (titles).

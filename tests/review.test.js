@@ -111,3 +111,21 @@ test('draw on something it cannot work on is pointed out', () => {
   for (const el of [{ t: 'text', text: 'Hi' }, { t: 'circle', r: 50 }, { t: 'group', el: [{ t: 'circle', r: 9 }] }]) assert.match(notes(el), /draw/, JSON.stringify(el));
   for (const el of [{ t: 'circle', r: 50, stroke: '#f00' }, { t: 'line', pts: [[0, 0], [90, 0]] }]) assert.equal(notes(el), '', JSON.stringify(el));
 });
+
+test('looping rain with a start time is hidden before it, and steady from then on', () => {
+  const rain = { t: 'circle', r: 4, at: 4, loop: 0.6, k: { 0: { y: 300 }, 0.6: { y: 520, e: 'lin' } }, rep: { n: 40, x: 20, jit: [0, 0, 0.6] } };
+  const heights = (t) => [...svg(rain, t, { dur: 9 }).matchAll(/translate\(0 ([\d.]+)\)/g)].map((m) => Number(m[1])).filter((y) => y > 0).map((y) => Math.round(y / 40)); // 0 is the wrapper of the first copy
+  assert.equal(heights(3.99).length, 0);
+  for (const t of [4, 4.2, 8]) { assert.equal(heights(t).length, 40, `at ${t}`); assert.ok(new Set(heights(t)).size > 4, `bunched up at ${t}`); }
+});
+
+test('rep.vals placeholders fill groups at any depth, keep their type and report mistakes', () => {
+  const card = (vals, el) => ({ t: 'group', x: 200, y: 300, rep: { x: 200, vals }, el: el ?? [{ t: 'rect', w: 90, h: '$h', fill: '$c' }, { t: 'group', el: [{ t: 'text', text: '$day is $5 off, $deg°', k: { 1: { fill: '$c' } } }] }] });
+  const good = { $day: ['Mon', 'Tue'], $c: ['#ff0000', '#00ff00'], $h: [40, 70], $deg: [21, 9], y: [300, 320] };
+  const s = svg(card(good), 1);
+  for (const want of ['Mon is $5 off, 21°', 'Tue is $5 off, 9°', 'height="40"', 'height="70"', 'translate(200 320)']) assert.ok(s.includes(want), want);
+  assert.equal(s.split('#00ff00').length - 1, 2);
+  assert.throws(() => svg(card({ ...good, $oops: [1, 2] }), 0), /nothing in the element uses "\$oops"/);
+  assert.throws(() => svg(card({ ...good, $c: ['red!', '#fff'] }), 0), /must be a colour/);
+  assert.throws(() => svg(card({ ...good, $day: ['Mon'] }), 0), /one list per property/);
+});

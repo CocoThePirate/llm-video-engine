@@ -189,7 +189,21 @@ function compileList(list, where, ctx) {
   });
 }
 
-/** rep.vals gives each copy its own property values: one line for all the bars of a chart. */
+/** Replace "$name" inside an element, at any depth. A value that is only "$name" keeps its own type. */
+function fillIn(value, values, used) {
+  if (typeof value === 'string') {
+    if (Object.hasOwn(values, value)) { used.add(value); return values[value]; }
+    return value.replace(/\$[a-z]\w*/gi, (name) => (Object.hasOwn(values, name) ? (used.add(name), String(values[name])) : name));
+  }
+  if (Array.isArray(value)) return value.map((v) => fillIn(v, values, used));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillIn(v, values, used)]));
+  return value;
+}
+
+/**
+ * rep.vals gives each copy its own property values: one line for all the bars of a chart. Names that
+ * start with $ are placeholders instead, usable anywhere inside the element: one group for all its cards.
+ */
 function repeatWithValues(s, where, ctx) {
   const { rep, ...base } = s, { vals, ...rest } = rep;
   const lists = vals && typeof vals === 'object' && !Array.isArray(vals) ? Object.entries(vals) : [];
@@ -198,7 +212,12 @@ function repeatWithValues(s, where, ctx) {
     ctx.problems.push(`${where}.rep.vals needs one list per property, each with n values, e.g. {"x":150,"vals":{"h":[80,120],"fill":["#f80","#08f"]}}`);
     return [];
   }
-  const nodes = Array.from({ length: n }, (_, i) => compileElement({ ...base, ...Object.fromEntries(lists.map(([p, v]) => [p, v[i]])) }, where, ctx));
+  const own = lists.filter(([p]) => !p.startsWith('$')), slots = lists.filter(([p]) => p.startsWith('$')), used = new Set();
+  const nodes = Array.from({ length: n }, (_, i) => {
+    const spec = { ...base, ...Object.fromEntries(own.map(([p, v]) => [p, v[i]])) };
+    return compileElement(slots.length ? fillIn(spec, Object.fromEntries(slots.map(([p, v]) => [p, v[i]])), used) : spec, where, ctx);
+  });
+  for (const [p] of slots) if (!used.has(p)) ctx.problems.push(`${where}.rep.vals: nothing in the element uses "${p}"; placeholders are a $ and a word, e.g. "text":"$day"`);
   if (nodes.some((node) => !node)) return [];
   for (const node of nodes) node.copy = true;
   return repeat(nodes, { ...rest, n }, `${where}.rep`, ctx);
@@ -292,7 +311,7 @@ function findPath(nodes, id) {
  */
 function localTime({ at = 0, loop }, t, lead = 0) {
   const lt = t - at;
-  return loop > 0 && lt + lead >= 0 ? ((lt % loop) + loop) % loop : lt;
+  return loop > 0 && lt + lead >= -1e-9 ? ((lt % loop) + loop) % loop : lt;
 }
 const leadFor = (node, lead) => (node.rep ? lead + node.spec.at : node.spec.loop > 0 ? 0 : lead);
 
@@ -588,6 +607,7 @@ function audit(scene) {
 function renderNode(node, t, defs, parent, canvas, camera, ink = {}, lead = 0) {
   const { spec } = node;
   if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return null;
+  if (spec.loop > 0 && spec.at > 0 && t - spec.at + lead < -1e-9) return null; // "rain from 4s" must not hang in the air before that
   const lt = localTime(spec, t, lead);
   const p = propsAt(node, lt);
   if (!node.pieces && !applyPresets(p, node.enter, node.exit, lt)) return null;
