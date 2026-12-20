@@ -41,13 +41,14 @@ export function planFall({ floor, g, bounce, squash }, bottom) {
   };
 }
 
-const FLY = { speed: 700, angle: -90, spread: 0, g: 900 };
+const FLY = { speed: 700, angle: -90, spread: 0, g: 900, trail: 0 };
 /** Thrown into the air: {"speed":700,"angle":-90,"spread":60,"g":900}. Copies made by rep each get a direction and speed of their own. */
 export function parseFly(fly, where, problems) {
   if (typeof fly !== 'object' || fly === null || Array.isArray(fly)) { problems.push(`${where}.fly must be an object, e.g. {"speed":700,"angle":-90,"spread":60,"g":900}`); return null; }
   const extra = Object.keys(fly).find((k) => !Object.hasOwn(FLY, k)), all = { ...FLY, ...fly };
-  if (extra) problems.push(`${where}.fly: unknown property "${extra}"; use speed, angle, spread, g`);
+  if (extra) problems.push(`${where}.fly: unknown property "${extra}"; use speed, angle, spread, g, trail`);
   if (Object.values(all).some((v) => !Number.isFinite(v) || Math.abs(v) > 20_000)) { problems.push(`${where}.fly needs numbers: speed in px per second, angle in degrees (-90 is up, 0 is right), spread in degrees, g`); return null; }
+  if (all.trail < 0 || all.trail > 2) { problems.push(`${where}.fly.trail is the length of its tail in seconds, 0 to 2, e.g. 0.2`); return null; }
   return all;
 }
 

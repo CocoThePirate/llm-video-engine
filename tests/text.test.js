@@ -87,6 +87,13 @@ test('warnings cover nested text, overlaps and elements that never show, without
   assert.equal(warn([{ ...a, depth: 0 }], { cam: { x: 900, s: 2 } }), '', 'pinned text ignores the camera');
   assert.match(warn([a, { t: 'circle', r: 9, id: 'lost', x: -500 }]), /"lost" never appears/);
   assert.match(warn([a, { t: 'circle', r: 9, id: 'late', x: 99, y: 99, in: 'pop 9' }]), /"late" never appears/);
+  // A camera that glides past is the cause, not the size of the text. One note names all the texts.
+  const stops = (more, cam) => ({ el: [1, 2, 3].map((i) => text({ id: `stop${i}`, text: `Stop ${i}`, size: 200, x: 640 + (i - 1) * 1300, in: `fade ${i * 3 - 2.9} 0.3`, out: `fade ${i * 3 - 0.3} 0.3`, ...more })), dur: 9, cam });
+  const glide = { k: { 0: { x: 640 }, 3: { x: 1940 }, 6: { x: 3240 } } }, rest = { k: { 0: { x: 640 }, 2.7: { x: 640 }, 3.1: { x: 1940 }, 5.7: { x: 1940 }, 6.1: { x: 3240 } } };
+  for (const scene of [stops({}, glide), { scenes: [{ dur: 1, bg: '#000', el: [] }, { in: 'cut', ...stops({}, glide) }] }, { scenes: [{ dur: 1, bg: '#000', el: [] }, { in: 'left 0.4', ...stops({}, glide) }] }]) {
+    const cut = compileScene(scene).warnings.filter((n) => /frame edge/.test(n)); assert.equal(cut.length, 1); assert.match(cut[0], /^texts "stop1", "stop2" are cut off by the frame edge most of the time, because the camera is moving past/);
+  }
+  assert.deepEqual(compileScene(stops({}, rest)).warnings, []); assert.match(compileScene(stops({ text: 'Far too many words for one line of this size', size: 90 }, rest)).warnings[0], /runs \d+px past the frame edge; reduce size/);
   // The same words twice: the note says which of them it means.
   const title = text({ id: 'title', text: 'Pulse One', y: 100 }), on = (words, y) => ({ t: 'text', text: words, y }), watch = { t: 'group', id: 'watch', x: 640, y: 400, el: [on('10:09', 0), on('Pulse One', 12)] };
   assert.equal(warn([title, watch]), 'texts "10:09" and "Pulse One" (el[1](watch).el[1]) overlap from about 0.0s');
