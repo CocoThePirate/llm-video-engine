@@ -60,7 +60,7 @@ Then ask for something like: *"Make an 8 second video explaining how rain forms,
 | `preview_video` | renders a few moments into one small JPEG |
 | `create_video` | renders the MP4 and returns its path and timings |
 
-Replies contain paths and numbers only, never image or video data.
+Replies contain paths, numbers and short notes only, never image or video data. Notes point out problems Claude cannot see, such as text running off the frame, overlapping text, or an element that never appears.
 
 ## Use it from the command line
 

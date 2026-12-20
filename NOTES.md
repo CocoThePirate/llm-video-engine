@@ -17,7 +17,9 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 ## Findings worth remembering
 
 - **Font families:** resvg registers `ariblk.ttf` as "Arial", not "Arial Black". Asking only for "Arial Black" silently falls back.
-- **Font loading:** resvg reloads fonts for each image, so the engine passes a short list of files instead of scanning the system.
+- **Font loading:** resvg reloads fonts for each image, so each frame names only the files it needs. A test checks that this draws the same pixels as loading them all.
+- **Native crash:** resvg panics and ends the whole process when an element with a filter (glow, blur, shadow) is several canvas widths off screen. Just outside the frame is fine. The engine leaves out anything off screen, and each MCP render runs in its own process so a crash cannot take the server down. Found by `npm run fuzz`.
+- **Boxed glow:** filter areas sized as a percentage of the element cut large glows into a square. The engine now sizes them from the blur radius. Two trial agents reported this independently.
 - **Before the first key:** a property with no static value holds its first key's value. The earlier rule (drift from the default) made elements appear before their entrance.
 - **GPU order:** on this laptop Vulkan lists the built-in Radeon 780M first. RIFE took 6.8 s there and 3.3 s on the RTX 5070, so the engine picks the discrete GPU. Thread settings made no measurable difference.
 - **Colour:** frames are converted and tagged as BT.709. Extracting stills with ffmpeg needs `in_color_matrix=bt709`, or colours look shifted in the JPEG even though the video is right.
@@ -25,5 +27,7 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 ## Limits
 
 - Motion graphics, explainers and stylised scenes only. It cannot make photorealistic footage.
+- Emoji are drawn in one colour, because the renderer does not support colour emoji fonts.
+- Text in joined or right-to-left scripts is drawn correctly but cannot be animated letter by letter.
 - Built-in audio is simple synthesis. It was checked for level, timing and clipping, not judged by ear.
 - Only tested on Windows 11. The macOS and Linux font paths and RIFE downloads are untested.
