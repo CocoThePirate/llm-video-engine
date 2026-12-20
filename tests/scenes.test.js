@@ -87,6 +87,17 @@ test('each scene can have its own camera, with depth and follow', async () => {
   assert.deepEqual(make([{ dur: 2, cam: { k: { 6: { s: 2 } } }, el }]).warnings, ['scenes[0].cam has a key at 6s, but its scene ends at 2s, so it never gets there']);
 });
 
+test('ground that ends where the camera goes is reported', () => {
+  const ground = (more) => ({ t: 'rect', id: 'ground', x: 320, base: 360, w: 660, h: 80, fill: '#2a2', ...more }), pan = { k: { 0: { x: 320 }, 2: { x: 600 } } };
+  const notes = (el, cam, top) => compileScene({ size, dur: 2, cam, el: [el].flat(), ...top }).warnings;
+  assert.match(notes(ground(), pan).join(), /^"ground" ends inside the picture at 0\.\ds, because the camera moves; make it wider$/);
+  assert.match(notes(ground(), { s: 0.7 }).join(), /make it wider and taller$/);
+  assert.match(notes({ t: 'path', id: 'hills', d: 'M0 300Q320 200 640 300V360H0Z', fill: '#2a2' }, pan).join(), /^"hills" ends inside the picture/);
+  assert.match(make([{ dur: 1 }, { dur: 2, cam: pan, el: [ground()] }]).warnings.join(), /^"ground" ends inside the picture at 1\.\ds/);
+  for (const [el, cam] of [[ground({ w: 1400 }), pan], [ground(), undefined], [ground(), { k: { 0: { s: 1 }, 2: { s: 3 } } }], [ground({ depth: 0 }), pan], // wide enough, no camera, zooming in, pinned
+    [{ t: 'rect', x: 320, y: 180, w: 500, h: 300, fill: '#fff' }, { k: { 0: { s: 1 }, 2: { x: 500, s: 2 } } }], [{ t: 'rect', x: 320, y: 180, w: 660, h: 60, fill: '#fff' }, pan]]) assert.deepEqual(notes(el, cam), [], JSON.stringify([el, cam])); // a card and a band are things of their own
+});
+
 test('scene lengths add up exactly, so cuts come on their frame', () => {
   assert.equal(make(Array.from({ length: 50 }, () => ({ dur: 2.4 }))).dur, 120);
   for (const dur of [2.4, 1.2, 0.1, 0.7, 3.3]) { const s = make(Array.from({ length: 40 }, (_, i) => ({ dur, in: 'cut', bg: i % 2 ? '#111111' : '#222222' })));

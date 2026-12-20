@@ -384,7 +384,7 @@ export function compileScene(input) {
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, shapes, cam, bgTrack, target };
-  return { W, H, fps, dur, frames: scene.frames, shapes, audio, mblur, textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, shapes, audio, mblur, textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...shortBackdrops(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 // "{n}" shows the animated number n; "{n:1}" keeps one decimal.
@@ -833,6 +833,29 @@ function lateKeys({ nodes, cam, dur }) {
   if (visits > 5000) return [];
   // Movement that runs on a little past the end is normal.
   return [...first.values()].filter(({ at, end }) => at > end + Math.max(0.5, end * 0.1)).slice(0, 4).map(({ at, name, end, what }) => `${name} has a key at ${num(at)}s, but ${what} ends at ${end}s, so it never gets there`);
+}
+
+/** Ground, sky and the like that fill the frame until the camera moves and shows where they end. */
+function shortBackdrops(scene) {
+  const { W, H, dur } = scene, found = new Map();
+  for (const world of [{ camera: scene, nodes: scene.nodes, from: 0, length: dur }, ...scene.nodes.filter((n) => n.camera).map((n) => ({ camera: n.camera, nodes: n.children, from: n.spec.at, length: n.length }))]) {
+    const shapes = world.nodes.filter((n) => ['rect', 'path', 'line'].includes(n.type));
+    for (let i = 0; shapes.length && i < 40; i++) {
+      const t = (world.length * (i + 0.5)) / 40, camera = cameraFor(world.camera, t);
+      if (camera) for (const n of shapes) {
+        if (found.has(n.where) || !showsAt(n, t)) continue;
+        const p = propsAt(n, localTime(n.spec, t)), cam = camera(p.depth), own = matrixOf(p);
+        if (!cam || p.o < 0.1) continue;
+        const rest = bounds(n, p, own), b = bounds(n, p, mul(cam.m, own));
+        if (!rest || !b || b[0] > W || b[2] < 0 || b[1] > H || b[3] < 0) continue;
+        const across = rest[0] <= 1 && rest[2] >= W - 1, down = rest[1] <= 1 && rest[3] >= H - 1;
+        const narrow = across && (rest[1] <= 1 || rest[3] >= H - 1) && (b[0] > W * 0.01 || b[2] < W * 0.99);
+        const low = (across && rest[3] >= H - 1 && b[3] < H * 0.99) || (across && rest[1] <= 1 && b[1] > H * 0.01) || (down && (rest[0] <= 1 || rest[2] >= W - 1) && (b[1] > H * 0.01 || b[3] < H * 0.99));
+        if (narrow || low) found.set(n.where, `${n.spec.id ? `"${n.spec.id}"` : n.where} ends inside the picture at ${(world.from + t).toFixed(1)}s, because the camera moves; make it ${[narrow && 'wider', low && 'taller'].filter(Boolean).join(' and ')}`);
+      }
+    }
+  }
+  return [...found.values()].slice(0, 4);
 }
 
 function audit(scene) {
