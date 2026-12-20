@@ -135,6 +135,24 @@ function charactersOf(p) {
   return file && charactersIn(file);
 }
 
+/** The sans face that goes with p. Arial Black has one weight, which looks like 900 elsewhere. */
+const asSans = (p) => ({ ...p, font: 'sans', weight: p.font === 'display' ? 900 : p.weight });
+const suited = new Map();
+/**
+ * Georgia and Arial Black lack many accented letters, Vietnamese ones for example. Borrowing single letters
+ * from another font spoils the words, so a text whose letters are not all there is set in sans as a whole.
+ */
+export function suitFont(text, p) {
+  if ((p.font ?? 'sans') === 'sans' || /^[\x00-\x7e]*$/.test(text)) return p;
+  const key = `${fontAttrs(p)}|${text}`;
+  if (!suited.has(key)) {
+    const mine = charactersOf(p), plain = charactersOf(asSans(p)), letters = String(text).normalize('NFC').match(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/gu) ?? [];
+    if (suited.size > 2000) suited.clear();
+    suited.set(key, !!mine && !!plain && letters.some((c) => !mine.has(c.codePointAt(0)) && plain.has(c.codePointAt(0))));
+  }
+  return suited.get(key) ? asSans(p) : p;
+}
+
 const runCache = new Map(), INVISIBLE = /^[\u200b-\u200d\ufe0e\ufe0f]$/;
 /**
  * Split a line where its font lacks characters. Drawn in one go, a single star or emoji can make resvg
@@ -146,11 +164,11 @@ export function textRuns(text, p) {
   const key = `${own}|${text}`;
   let runs = runCache.get(key);
   if (!runs) {
-    const mine = charactersOf(p), sans = { ...p, font: 'sans' }, plain = charactersOf(sans);
+    const mine = charactersOf(p), others = [asSans(p), { ...asSans(p), weight: 700 }]; // the 900 weight lacks a few that 700 has
     const has = (set, g) => [...g].every((c) => set?.has(c.codePointAt(0)) || INVISIBLE.test(c));
     runs = [];
     for (const { segment: g } of mine ? graphemes.segment(text) : [{ segment: text }]) {
-      const last = runs.at(-1), attrs = !mine || has(mine, g) ? own : has(plain, g) ? fontAttrs(sans) : own, other = !!mine && !has(mine, g);
+      const last = runs.at(-1), lent = !mine || has(mine, g) ? undefined : others.find((q) => has(charactersOf(q), g)), attrs = lent ? fontAttrs(lent) : own, other = !!mine && !has(mine, g);
       if (last && ((last.attrs === attrs && last.other === other) || !g.trim())) last.text += g; else runs.push({ text: g, attrs, other });
     }
     if (runCache.size > 2000) runCache.clear();

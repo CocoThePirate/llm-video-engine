@@ -2,7 +2,7 @@
 import { makeTrack, paintParts, parseColor, toHex, EASES } from './tween.js';
 import { NAMED } from './colors.js';
 import { parsePath, pathLength, pointAt, toD } from './path.js';
-import { esc, FONTS, joinedScript, layoutPieces, textRuns, textWidth, wrapText } from './fonts.js';
+import { esc, FONTS, joinedScript, layoutPieces, suitFont, textRuns, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
 import { checkAudio } from './audio.js';
@@ -153,7 +153,7 @@ function compileElement(spec, where, ctx) {
   if (unit && (type !== 'text' || COUNTER.test(text) || tracks.text)) ctx.notes.push(`${called} uses ${spec.split ? '"split"' : '"type"'}, which only works on text elements with fixed text; it appears all at once`);
   if (type === 'text' && unit && typeof text === 'string' && !COUNTER.test(text) && !joinedScript(text) && !tracks.text) {
     node.size0 = tracks.size ? tracks.size(0) : spec.size ?? DEFAULTS.size;
-    node.pieces = layoutPieces(text, { ...DEFAULTS, ...spec, size: node.size0 }, unit);
+    node.pieces = layoutPieces(text, suitFont(text, { ...DEFAULTS, ...spec, size: node.size0 }), unit);
     // Typing spreads the characters over the preset's duration; other presets overlap.
     node.stagger = spec.stagger ?? (node.enter?.name === 'type' ? node.enter.length / Math.max(1, node.pieces.length) : unit === 'char' ? 0.03 : 0.1);
   }
@@ -401,7 +401,7 @@ function propsAt(node, t, lead = 0) {
     p.x += q.x; p.y += q.y;
     if (p.turn) p.rot += q.angle;
   }
-  if (node.type === 'text') p.text = formatText(p);
+  if (node.type === 'text') { p.text = formatText(p); const { font, weight } = suitFont(p.text, p); p.font = font; p.weight = weight; }
   if (node.fall) {
     const f = node.fall(t);
     if (p.rot || p.skew) p.land = [f.sx, f.sy]; else { p.sx *= f.sx; p.sy *= f.sy; }

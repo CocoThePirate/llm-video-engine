@@ -98,6 +98,17 @@ test('a character the font lacks does not change the font of the line', { skip: 
   }
 });
 
+test('a text whose letters a font lacks is set in one other font, whole or split', { skip: process.platform !== 'win32' }, () => {
+  const faces = (el) => new Set([...make({ t: 'text', size: 30, x: 160, y: 90, ...el }).svgAt(2).matchAll(/<text[^>]* font-family="(?:&#39;)?([^&,"]*)[^>]* font-weight="(\d+)"/g)].map((m) => `${m[1]} ${m[2]}`));
+  for (const more of [{}, { split: 'char', in: 'fade 0 0.2' }, { split: 'word', in: 'fade 0 0.2' }, { wrap: 90 }]) {
+    assert.deepEqual(faces({ text: 'Tiếng Việt đẹp', font: 'serif', weight: 700, ...more }), new Set(['Segoe UI 700']));
+    assert.deepEqual(faces({ text: 'Tiếng Việt đẹp', font: 'display', ...more }), new Set(['Segoe UI 900']));
+    assert.deepEqual(faces({ text: 'Café déjà vu', font: 'serif', ...more }), new Set(['Georgia 400']));
+  }
+  // A fraction is not a letter: only it is borrowed.
+  assert.deepEqual(faces({ text: '⅓ cup', font: 'serif' }), new Set(['Segoe UI 400', 'Georgia 400']));
+});
+
 test('mixed lines keep their place, order and gradient', { skip: process.platform !== 'win32' }, () => {
   const text = { t: 'text', text: '★ Top pick ✓', weight: 700, size: 40, x: 160, y: 90 }, [l, , r] = lit(text, 0);
   near([(l + r) / 2], [160], 3, 'centred');
