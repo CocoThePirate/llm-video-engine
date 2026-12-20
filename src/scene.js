@@ -287,7 +287,7 @@ function repeat(nodes, rep, where, ctx) {
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
     let dy = row * y + (jit[1] || 0) * rand(i, 2);
     // Directions are spread evenly but in no order, or copies that start one after another would sweep from side to side.
-    if (node.fly) node = { ...node, flight: planFly(node.fly, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2) };
+    if (node.fly) node = { ...node, thrown: true, flight: planFly(node.fly, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2) };
     // Falling copies start at different heights but share one floor.
     if (node.fallFrom && dy && !rot && s === 1) { node = { ...node, fall: node.fallFrom(dy) }; dy = 0; }
     return {
@@ -995,6 +995,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   const { spec } = node;
   if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return null;
   if (spec.loop > 0 && spec.at > 0 && t - spec.at + lead < -1e-9) return null; // "rain from 4s" must not hang in the air before that
+  if (node.thrown && !(spec.loop > 0) && t < (spec.at ?? 0) - 1e-9) return null; // nor a pile of sparks before the bang
   const lt = localTime(spec, t, lead);
   const p = propsAt(node, lt, lead);
   if (node.middle) [p.px, p.py] = node.middle;

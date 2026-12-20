@@ -51,6 +51,10 @@ test('thrown things fly in an arc, each copy its own way', () => {
   assert.equal(new Set(there.map(String)).size, 60); assert.deepEqual(there, spots(burst, 1));
   assert.ok(Math.min(...angles) >= -135.01 && Math.min(...angles) < -125 && Math.max(...angles) <= -44.99 && Math.max(...angles) > -55, 'the whole spread is used, and no more');
   assert.ok(Math.min(...far) >= 219 && Math.max(...far) <= 400.01 && Math.max(...far) - Math.min(...far) > 100);
+  // Sparks are not there before the bang, also when each has a delay of its own; a single ball waits in view.
+  const count = (el, t) => (at(el, t).match(/<circle/g) ?? []).length, sparks = { ...burst, at: 2 };
+  assert.deepEqual([0, 1.9, 2, 2.2].map((t) => count(sparks, t)), [0, 0, 60, 60]); assert.equal(count({ ...dot, x: 640, y: 600, fly: {}, at: 2 }, 1), 1);
+  const late = [0.1, 0.5, 1.2].map((t) => count({ ...burst, rep: { n: 60, jit: [0, 0, 1] } }, t)); assert.ok(late[0] < 20 && late[1] > 15 && late[1] < 50 && late[2] === 60, String(late));
   assert.match(at({ t: 'rect', w: 30, h: 4, turn: true, fly: { angle: 0, g: 700 } }, 1), /rotate\(45\)/);
   assert.doesNotMatch(at({ ...dot, x: 640, y: 600, fly: { speed: 20000, g: 20000 } }, 299, 300), /NaN|\d{7}/);
   assert.deepEqual(compileScene({ dur: 290, el: [{ ...dot, at: 201.7, x: 640, y: 760, fly: { speed: 900 } }] }).warnings, []);
