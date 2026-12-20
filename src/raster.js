@@ -1,6 +1,6 @@
 // Rasterisation: SVG -> pixels with resvg, spread across worker threads, delivered in order.
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, freemem } from 'node:os';
 import { Resvg } from '@resvg/resvg-js';
 import { compileScene } from './scene.js';
 import { exportMeasures, fontsFor, importMeasures } from './fonts.js';
@@ -39,9 +39,19 @@ if (!isMainThread && workerData?.role === 'raster') {
   });
 }
 
+/**
+ * Workers to start for frames of this many bytes. Each was measured to hold about 22 frames' worth
+ * of memory at its peak, so large frames get fewer workers instead of exhausting the machine.
+ */
+export function workerCount(frameBytes, { free = freemem(), cores = availableParallelism() } = {}) {
+  const budget = Math.min(4e9, free * 0.4);
+  return Math.max(1, Math.min(12, cores - 2, Math.floor(budget / (frameBytes * 22))));
+}
+
 /** Render the scene at the given times, awaiting onFrame(pixels, index) strictly in order. */
 export async function rasterize(sceneSpec, times, onFrame, { scale = 1, workers } = {}) {
-  const size = Math.min(times.length, workers ?? Math.max(1, Math.min(12, availableParallelism() - 2)));
+  const [w, h] = sceneSpec.size ?? [1280, 720];
+  const size = Math.min(times.length, workers ?? workerCount(w * h * 4 * scale * scale));
   const pool = Array.from({ length: size }, () => new Worker(new URL(import.meta.url), { workerData: { role: 'raster', scene: sceneSpec, scale, measures: exportMeasures() } }));
   const ready = new Map(), window = size * 3; // the window bounds memory when the encoder is slower
   let next = 0, emitted = 0, wake, failure;

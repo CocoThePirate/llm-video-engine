@@ -27,7 +27,7 @@ npm run install-rife
 
 Open this folder in Claude Code and approve the `llm-video-engine` server when asked. It is already configured in `.mcp.json`, and the `create-video` skill comes with it.
 
-To use it from every project, run this once with the full path to this folder:
+To use it from every project, run this once with the full path to this folder. It needs the `claude` command, which the desktop app does not add to your PATH; if it is missing, [install the Claude Code CLI](https://code.claude.com/docs) or use the Claude Desktop steps below.
 
 ```
 claude mcp add --scope user llm-video-engine -- node "C:\path\to\llm-video-engine\src\mcp.js"

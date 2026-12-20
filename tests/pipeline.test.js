@@ -138,3 +138,12 @@ test('the MCP server survives a render process that is killed', { timeout: 60_00
     assert.ok(!next.isError, next.content[0].text);
   } finally { await client.close(); }
 });
+
+test('fewer workers start for large frames or low memory, but always at least one', async () => {
+  const { workerCount } = await import('../src/raster.js');
+  const hd = 1280 * 720 * 4, uhd = 3840 * 2160 * 4;
+  assert.equal(workerCount(hd, { free: 16e9, cores: 16 }), 12);
+  assert.equal(workerCount(uhd, { free: 32e9, cores: 16 }), 5);
+  assert.equal(workerCount(uhd, { free: 1e9, cores: 16 }), 1);
+  assert.equal(workerCount(hd, { free: 16e9, cores: 2 }), 1);
+});
