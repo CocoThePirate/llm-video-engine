@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { explainCrash } from '../src/pipeline.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -52,4 +53,9 @@ test('a stopped render leaves nothing behind', (t) => {
   const dir = folder(t), code = `import { createVideo, stopAll } from ${JSON.stringify(new URL('../src/pipeline.js', import.meta.url).href)}; setTimeout(stopAll, 900);
     await createVideo({ dur: 120, audio: { music: 'calm' }, el: [{ t: 'circle', r: 9, x: 32, y: 32 }] }, { output: ${JSON.stringify(join(dir, 'long.mp4'))} }).then(() => console.log('finished'), (e) => console.log('failed:', e.message)); process.exit();`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 60_000 }); assert.match(r.stdout, /failed: cancelled/, r.stdout + r.stderr); assert.deepEqual(readdirSync(dir), ['scene.json']);
+});
+
+test('a crash of the drawing library is explained in terms of the scene', () => {
+  assert.match(explainCrash("node.exe exited with code 3221226505: thread '<unnamed>' panicked at C:\\x\\geom.rs:27:61:"), /^The drawing library crashed on this scene.*then render again\.$/);
+  assert.equal(explainCrash('render took too long'), 'render took too long');
 });

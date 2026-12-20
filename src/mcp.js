@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { cleanStale, ROOT, run } from './pipeline.js';
+import { cleanStale, explainCrash, ROOT, run } from './pipeline.js';
 
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const server = new McpServer({ name: 'llm-video-engine', version });
@@ -29,7 +29,7 @@ const tidy = (dir = join(ROOT, 'output')) => cleanStale(dir).catch(() => {});
 async function job(op, scene, options, signal) {
   const work = run(process.execPath, [join(ROOT, 'src', 'job.js')], { timeout: 1_900_000, signal, feed: (write) => write(JSON.stringify({ op, scene, options })) });
   // A cancelled or crashed job cannot tidy up after itself, and its images can be large.
-  const out = await work.catch(async (err) => { await tidy(options.output && dirname(options.output)); throw err; });
+  const out = await work.catch(async (err) => { await tidy(options.output && dirname(options.output)); throw new Error(explainCrash(err.message)); });
   const { error, result } = JSON.parse(out);
   if (error) throw new Error(error);
   return result;

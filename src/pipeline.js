@@ -20,6 +20,10 @@ const MIN_FREE_BYTES = 5e9, MAX_TEMP_BYTES = 20e9;
 
 const running = new Set(); let stopping = false;
 /** Stop every program this process started, and start no more. A render then fails and removes its temporary files. */
+/** resvg ends its whole process on a fault of its own. Its message names a line of its source, which helps nobody who wrote a scene. */
+export const explainCrash = (message) => (/panicked at/.test(message)
+  ? 'The drawing library crashed on this scene. That is a fault in the library, not an error in the JSON. It has happened with see-through, glowing, blurred, shadowed or clipped things many picture sizes outside the frame. Move such elements closer, make them smaller, or leave out their "o", "glow", "blur", "shadow" or "clip", then render again.'
+  : message);
 export const stopAll = () => { stopping = true; for (const child of running) child.kill(); };
 
 /** Run a program with a time limit, keeping only the tail of its output. */
