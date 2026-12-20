@@ -208,6 +208,13 @@ test('group colours reach children without their own, but never fill lines', () 
 test('keys that a loop can never reach are pointed out', () => {
   const warn = (extra) => compileScene({ dur: 4, el: [{ ...dot, x: 99, y: 99, ...extra }] }).warnings.join();
   assert.match(warn({ loop: 1, k: { 2: { y: 5 }, 3: { y: 50 } } }), /"d" loops every 1s, so its keys after that never play/);
+  assert.match(warn({ at: 3, in: 'fade 3 0.4' }), /"d" never appears; its "in" counts from its "at", so it would only come at 6s/); assert.match(warn({ in: 'fade 9 0.4' }), /check its position, opacity and times/);
+  // "in" belongs to the round that repeats.
+  const beat = { loop: 1, k: { 0: { s: 1 }, 0.25: { s: 1.1 }, 0.5: { s: 1 } } };
+  assert.match(warn({ ...beat, in: 'fade 0 0.5' }), /^"d" comes in again every 1s, because "loop" repeats its "in" too; put the "in" on a group around it$/);
+  assert.equal(warn({ ...beat, in: 'fade 0 0.5', rep: { n: 4, x: 50 } }).split('comes in again').length, 2, 'once for all copies');
+  for (const fine of [beat, { ...beat, in: 'fade 0 0.1' }, { ...beat, in: 'fade 0 0.3', out: 'fade 0.6 0.4' }, { loop: 1, in: 'pop 0 0.5' }, { loop: 1, in: 'fade 0 0.3', k: { 0: { y: 100 }, 1: { y: 400 } } }, { loop: 1, in: 'fade 0 0.3', k: { 0: { o: 1 }, 1: { o: 0 } } }]) assert.equal(warn(fine), '', JSON.stringify(fine));
+  const never = warn({ at: 3, loop: 2, in: 'fade 3 0.1', k: { 0: { y: 100 }, 1.9: { y: 400 } } }); assert.match(never, /"d" loops every 2s, but its "in" starts 3s into each round, so it is never seen/); assert.doesNotMatch(never, /keys after that/);
   assert.equal(warn({ loop: 1, at: 2, k: { 0: { y: 50 }, 1: { y: 90 } } }), '');
 });
 

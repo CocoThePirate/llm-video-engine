@@ -228,8 +228,14 @@ function compileElement(spec, where, ctx) {
     if ((spec.x || spec.y) && Math.hypot(from.x - (spec.x ?? 0), from.y - (spec.y ?? 0)) < 3) ctx.notes.push(`${called}: "along" is added to x and y, so this path starts at twice its position; leave out x and y, or start the path at 0 0`);
   }
   if (spec.loop > 0) {
-    const late = Math.max(0, node.enter?.start ?? 0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite));
-    if (late > spec.loop) ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} loops every ${spec.loop}s, so its keys after that never play; use at for the start time and count key times from there`);
+    const late = Math.max(0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite)), once = (note) => { if (!ctx.oneKey.has(`${where} loop`)) ctx.notes.push(note); ctx.oneKey.add(`${where} loop`); };
+    if (node.enter?.start >= spec.loop) once(`${called} loops every ${spec.loop}s, but its "in" starts ${node.enter.start}s into each round, so it is never seen; "in" counts from "at", so start it at 0`);
+    else if (ready && spec.k && node.enter && node.enter.length >= 0.3 && !node.exit && !node.flight && !node.fall && !['type', 'draw'].includes(node.enter.name)) {
+      // A beating heart with a fade in would fade in at every beat. Rain, which ends elsewhere than it starts, may.
+      const [a, b] = [propsAt(node, 0), propsAt(node, spec.loop - 1e-6)];
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 20 && ['s', 'sx', 'sy', 'o', 'p'].every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.1) && b.o > 0.3) once(`${called} comes in again every ${spec.loop}s, because "loop" repeats its "in" too; put the "in" on a group around it`);
+    }
+    if (late > spec.loop) ctx.notes.push(`${called} loops every ${spec.loop}s, so its keys after that never play; use at for the start time and count key times from there`);
   }
   return node;
 }
@@ -1021,13 +1027,13 @@ function audit(scene) {
     for (const n of nodes) {
       if (visited.has(n)) continue;
       visited.add(n);
-      const s = shown.get(n.where) ?? { seen: false, id: n.spec.id, parent };
+      const s = shown.get(n.where) ?? { seen: false, id: n.spec.id, parent, late: n.spec.at > 0 && n.enter?.start > 0 && n.spec.at + n.enter.start >= dur ? num(n.spec.at + n.enter.start) : 0 };
       s.seen ||= seen.has(n) || n.length > 0; shown.set(n.where, s);
       if (n.children) collect(n.children, n.rep ? parent : n.where);
     }
   };
   collect(scene.nodes);
-  for (const [where, s] of shown) if (!s.seen && (s.parent === undefined || shown.get(s.parent).seen)) out.push(`${s.id ? `"${s.id}"` : where} never appears; check its position, opacity and times`);
+  for (const [where, s] of shown) if (!s.seen && (s.parent === undefined || shown.get(s.parent).seen)) out.push(`${s.id ? `"${s.id}"` : where} never appears; ${s.late ? `its "in" counts from its "at", so it would only come at ${s.late}s` : 'check its position, opacity and times'}`);
   return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more`] : out;
 }
 
