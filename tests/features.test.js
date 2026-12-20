@@ -106,3 +106,37 @@ test('the camera can follow an element nested in spinning groups', () => {
   assert.deepEqual(centre(0, { follow: 'earth', f: 0.5, s: 2 }), [740, 360]);
   assert.throws(() => svg(el, 0, { cam: { follow: 'mars' } }), /no element with id "mars"/);
 });
+
+test('gradient strokes show on flat lines', async () => {
+  const { Resvg } = await import('@resvg/resvg-js');
+  for (const pts of [[[0, 0], [200, 0]], [[0, 0], [0, 100]]]) for (const stroke of ['lin 0 #f00 #ff0', 'rad #f00 #ff0']) {
+    const px = new Resvg(svg({ t: 'line', pts, stroke, sw: 10, x: 60, y: 40 }, 0, { size: [320, 180], bg: '#000' }), { font: { loadSystemFonts: false } }).render().pixels;
+    let lit = 0;
+    for (let i = 0; i < px.length; i += 4) if (px[i] > 100) lit++;
+    assert.ok(lit > 800, `${stroke} on ${JSON.stringify(pts)} lit ${lit} pixels`);
+  }
+});
+
+test('colours with spaces work in glow and shadow', () => {
+  assert.match(svg({ ...dot, x: 99, y: 99, glow: '8 rgba(1, 2, 3, 0.5)' }, 0), /flood-color="rgba\(1,2,3,0\.5\)"/);
+  assert.match(svg({ ...dot, x: 99, y: 99, shadow: '1 2 3 rgb(9, 8, 7)' }, 0), /flood-color="rgb\(9,8,7\)"/);
+});
+
+test('runaway nesting is refused quickly', () => {
+  const inner = { t: 'group', rep: { n: 500 }, el: [{ ...dot, id: undefined, rep: { n: 500 } }] };
+  delete inner.el[0].id;
+  assert.throws(() => svg(inner, 0), /draws 250000 shapes/);
+  const defs = { d0: [{ t: 'circle', r: 1 }] };
+  for (let i = 1; i < 40; i++) defs[`d${i}`] = [{ t: 'use', ref: `d${i - 1}` }, { t: 'use', ref: `d${i - 1}` }];
+  const started = performance.now();
+  assert.throws(() => svg({ t: 'use', ref: 'd39' }, 0, { defs }), /above the limit/);
+  assert.ok(performance.now() - started < 500);
+});
+
+test('scattered copies only warn when none of them show; bad anchors and camera sway are explained', () => {
+  const warn = (el) => compileScene({ dur: 2, el: [el] }).warnings;
+  assert.deepEqual(warn({ ...dot, x: 640, y: 360, rep: { n: 60, jit: [3000, 3000] } }), []);
+  assert.equal(warn({ ...dot, x: -4000, rep: { n: 60, jit: [50, 50] } }).length, 1);
+  assert.throws(() => svg({ t: 'text', text: 'a', anchor: 'start' }, 0), /anchor must be l, c or r/);
+  assert.throws(() => svg(dot, 0, { cam: { osc: { x: 5 } } }), /cam\.osc\.x must be/);
+});

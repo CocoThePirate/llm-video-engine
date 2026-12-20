@@ -22,7 +22,7 @@ const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', '
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
 const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin']);
 const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
-export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120 };
+export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120, shapes: 5000 };
 
 const num = (n) => String(Math.round(n * 1000) / 1000);
 
@@ -69,8 +69,15 @@ function badValue(p, v) {
   }
   if (p === 'text') return ['string', 'number'].includes(typeof v) ? undefined : 'must be a string';
   if (p === 'font') return Object.hasOwn(FONTS, v) ? undefined : `must be ${Object.keys(FONTS).join(', ')}`;
-  if (['d', 'along', 'anchor', 'ref', 'id', 'in', 'out', 'split'].includes(p)) return typeof v === 'string' ? undefined : 'must be a string';
+  if (p === 'anchor') return ['l', 'c', 'r'].includes(v) ? undefined : 'must be l, c or r';
+  if (['d', 'along', 'ref', 'id', 'in', 'out', 'split'].includes(p)) return typeof v === 'string' ? undefined : 'must be a string';
   return undefined;
+}
+
+function checkOsc(osc, where, problems) {
+  const list = Object.entries(osc ?? {});
+  for (const [p, o] of list) if (!NUMERIC.has(p) || !numbers(o, 2) || !(o[1] > 0)) problems.push(`${where}.osc.${p} must be [amplitude, period, phase?, from?, to?] on a numeric property`);
+  return list;
 }
 
 /** Turn base props plus a `k` map of time -> changed props into one track per property. */
@@ -125,7 +132,7 @@ function compileElement(spec, where, ctx) {
     }
   }
   if (spec.along !== undefined) try { pointAt(String(spec.along), 0); } catch (err) { problems.push(`${name}.along: ${err.message}`); }
-  const node = { type, spec, tracks, osc: Object.entries(spec.osc || {}) };
+  const node = { type, spec, tracks, osc: checkOsc(spec.osc, name, problems), where, weight: 1 };
   if (spec.in !== undefined) node.enter = parsePreset(spec.in, `${name}.in`, problems);
   if (spec.out !== undefined) node.exit = parsePreset(spec.out, `${name}.out`, problems);
   if (spec.fall !== undefined) {
@@ -143,14 +150,17 @@ function compileElement(spec, where, ctx) {
     // Typing spreads the characters over the preset's duration; other presets overlap.
     node.stagger = spec.stagger ?? (node.enter?.name === 'type' ? node.enter.length / Math.max(1, node.pieces.length) : unit === 'char' ? 0.03 : 0.1);
   }
-  for (const [p, o] of node.osc) if (!NUMERIC.has(p) || !Array.isArray(o) || !o.every(Number.isFinite) || !(o[1] > 0)) problems.push(`${name}.osc.${p} must be [amplitude, period, phase?, from?, to?] on a numeric property`);
   if (type === 'group') node.children = compileList(spec.el, `${name}.el`, ctx);
   if (type === 'use') {
     if (!Object.hasOwn(ctx.defs, spec.ref ?? '')) problems.push(`${name}: no def named "${spec.ref}"`);
     else node.children = ctx.resolveDef(spec.ref, name);
   }
+  if (node.children) node.weight = weigh(node.children);
   return node;
 }
+
+// How many shapes a list draws. Nested repeats and defs multiply, so a short scene can ask for millions.
+const weigh = (nodes) => nodes.reduce((sum, n) => sum + n.weight, 0);
 
 function compileList(list, where, ctx) {
   if (!Array.isArray(list)) { ctx.problems.push(`${where} must be an array`); return []; }
@@ -175,7 +185,7 @@ function repeat(node, rep, where, ctx) {
   return Array.from({ length: n }, (_, i) => {
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
     return {
-      type: 'group', tracks: {}, osc: [], children: [node],
+      type: 'group', tracks: {}, osc: [], children: [node], where: node.where, weight: node.weight,
       spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: row * y + (jit[1] || 0) * rand(i, 2) },
     };
   });
@@ -204,6 +214,8 @@ export function compileScene(input) {
     },
   };
   const nodes = compileList(input.el, 'el', ctx);
+  const shapes = weigh(nodes);
+  if (shapes > LIMITS.shapes) problems.push(`scene draws ${shapes} shapes, above the limit of ${LIMITS.shapes}; use smaller rep counts`);
   const ids = new Set();
   for (const { spec } of nodes) if (spec.id) { if (ids.has(spec.id)) problems.push(`duplicate id "${spec.id}"`); ids.add(spec.id); }
 
@@ -213,7 +225,7 @@ export function compileScene(input) {
     else if (!Number.isFinite(camSpec[p])) problems.push(`cam.${p} must be a number`);
   const target = follow === undefined ? undefined : findPath(nodes, follow);
   if (follow !== undefined && !target) problems.push(`cam.follow: no element with id "${follow}"`);
-  const cam = { spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: Object.entries(camOsc || {}) };
+  const cam = { spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, 'cam', problems) };
   const bg = input.bg ?? '#000';
   if (typeof bg !== 'object' && badValue('fill', bg)) problems.push(`bg ${badValue('fill', bg)}`);
   const bgTrack = typeof bg === 'object' && Object.keys(bg).length ? buildTracks({}, Object.fromEntries(Object.entries(bg).map(([t, v]) => [t, { fill: v }])), 'bg', problems, new Set(['fill'])).fill : () => bg;
@@ -293,14 +305,18 @@ class Defs {
   }
 }
 
-function paint(value, defs) {
+/** With a box, gradients use real coordinates: relative ones vanish on a flat horizontal line. */
+function paint(value, defs, box) {
   const parts = paintParts(value);
   if (parts.length === 1) return esc(value);
   const kind = parts.shift();
-  let head = '<radialGradient id="ID">', tail = '</radialGradient>';
+  const cx = box && (box[0] + box[2]) / 2, cy = box && (box[1] + box[3]) / 2, w = box ? box[2] - box[0] : 1, h = box ? box[3] - box[1] : 1;
+  const units = box ? ' gradientUnits="userSpaceOnUse"' : '';
+  let head = `<radialGradient id="ID"${box ? `${units} cx="${num(cx)}" cy="${num(cy)}" r="${num(Math.max(w, h) / 2)}"` : ''}>`, tail = '</radialGradient>';
   if (kind === 'lin') {
     const a = (parseFloat(parts.shift()) * Math.PI) / 180, dx = Math.cos(a) / 2, dy = Math.sin(a) / 2;
-    head = `<linearGradient id="ID" x1="${num(0.5 - dx)}" y1="${num(0.5 - dy)}" x2="${num(0.5 + dx)}" y2="${num(0.5 + dy)}">`;
+    const mx = cx ?? 0.5, my = cy ?? 0.5;
+    head = `<linearGradient id="ID"${units} x1="${num(mx - dx * w)}" y1="${num(my - dy * h)}" x2="${num(mx + dx * w)}" y2="${num(my + dy * h)}">`;
     tail = '</linearGradient>';
   }
   return defs.add(head + parts.map((c, i) => `<stop offset="${num(i / Math.max(1, parts.length - 1))}" stop-color="${esc(c)}"/>`).join('') + tail);
@@ -310,7 +326,7 @@ function paint(value, defs) {
 function effectReach(p) {
   let pad = p.blur > 0.05 ? p.blur * 3 : 0;
   if (p.glow) pad += 3 * (parseFloat(p.glow) || 0);
-  if (p.shadow) { const [dx, dy, sd] = String(p.shadow).split(/\s+/).map((v) => Math.abs(parseFloat(v)) || 0); pad += Math.max(dx, dy) + 3 * sd; }
+  if (p.shadow) { const [dx, dy, sd] = paintParts(p.shadow).map((v) => Math.abs(parseFloat(v)) || 0); pad += Math.max(dx, dy) + 3 * sd; }
   return pad;
 }
 
@@ -318,14 +334,14 @@ function effects(p, defs, box) {
   let body = '', input = 'SourceGraphic';
   if (p.blur > 0.05) { body += `<feGaussianBlur in="${input}" stdDeviation="${num(p.blur)}" result="b"/>`; input = 'b'; }
   if (p.glow) {
-    const [size, color] = String(p.glow).split(/\s+/);
+    const [size, color] = paintParts(p.glow);
     body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(size) || 0))}" result="g0"/>`;
     if (color) body += `<feFlood flood-color="${esc(color)}"/><feComposite in2="g0" operator="in" result="g0"/>`;
     body += `<feMerge result="g"><feMergeNode in="g0"/><feMergeNode in="g0"/><feMergeNode in="${input}"/></feMerge>`;
     input = 'g';
   }
   if (p.shadow) {
-    const [dx, dy, sd, color = '#0008'] = String(p.shadow).split(/\s+/), v = (n) => num(parseFloat(n) || 0);
+    const [dx, dy, sd, color = '#0008'] = paintParts(p.shadow), v = (n) => num(parseFloat(n) || 0);
     body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(sd) || 0))}"/><feOffset dx="${v(dx)}" dy="${v(dy)}" result="s0"/><feFlood flood-color="${esc(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
   }
   if (!body) return '';
@@ -384,9 +400,9 @@ function trimDash(subs, key, trim, dash) {
   return ` stroke-dasharray="${out.map(num).join(' ')}"`;
 }
 
-function style(p, defs, stroked) {
+function style(p, defs, stroked, box) {
   let s = ` fill="${p.fill === undefined ? (stroked ? 'none' : '#fff') : paint(p.fill, defs)}"`;
-  if (p.stroke !== undefined || stroked) s += ` stroke="${paint(p.stroke ?? '#fff', defs)}" stroke-width="${num(p.sw)}" stroke-linecap="round" stroke-linejoin="round"`;
+  if (p.stroke !== undefined || stroked) s += ` stroke="${paint(p.stroke ?? '#fff', defs, box)}" stroke-width="${num(p.sw)}" stroke-linecap="round" stroke-linejoin="round"`;
   if (p.dash && p.trim >= 1) s += ` stroke-dasharray="${esc(p.dash)}"`;
   return s;
 }
@@ -417,7 +433,7 @@ function shape(type, p, defs) {
     d = toD(subs);
   }
   const trim = p.trim < 1 ? trimDash(subs, d, p.trim, p.dash) : '';
-  return p.trim <= 0.0005 ? '' : `<path d="${d}"${style(p, defs, stroked)}${trim}/>`;
+  return p.trim <= 0.0005 ? '' : `<path d="${d}"${style(p, defs, stroked, outline(type, p))}${trim}/>`;
 }
 
 /** Text split into characters or words, each entering and leaving on its own beat. */
@@ -468,7 +484,10 @@ function audit(scene) {
   const out = [];
   for (const { seen: n, cut, worst, x } of clipped.values()) if (cut >= n / 2) out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
   for (const [pair, o] of overlaps) if ((o.count * dur) / samples > 0.3) out.push(`texts ${pair} overlap from about ${o.from.toFixed(1)}s`);
-  scene.nodes.forEach((n, i) => { if (!seen.has(n)) out.push(`${n.spec.id ? `"${n.spec.id}"` : `el ${i}`} never appears; check its position, opacity and times`); });
+  // Copies made by rep share one original, which counts as shown when any copy is.
+  const missing = new Map();
+  for (const n of scene.nodes) missing.set(n.where, (missing.get(n.where) ?? true) && !seen.has(n));
+  for (const n of scene.nodes) if (missing.get(n.where)) { missing.delete(n.where); out.push(`${n.spec.id ? `"${n.spec.id}"` : n.where} never appears; check its position, opacity and times`); }
   return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more`] : out;
 }
 
