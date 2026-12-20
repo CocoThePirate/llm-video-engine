@@ -1,0 +1,44 @@
+// Wide glows are computed small and scaled up. The picture has to stay the same.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Resvg } from '@resvg/resvg-js';
+import { fontsFor } from '../src/fonts.js';
+import { lightGlows } from '../src/glow.js';
+import { compileScene } from '../src/scene.js';
+
+const draw = (s) => new Resvg(s, { font: fontsFor(s) }).render().pixels;
+// Where a glow touches the frame's edge, resvg's filter shifts the crisp shape by part of a pixel, so a few of its
+// edge pixels differ; without the filter they are drawn as they are everywhere else. Hence a count as well as a limit.
+function compare(svg, what, most = 30, share = 0.0005) {
+  const fast = lightGlows(svg);
+  assert.ok(fast.includes('<image'), `${what}: nothing was replaced`);
+  const a = draw(svg), b = draw(fast);
+  let worst = 0, off = 0;
+  for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); worst = Math.max(worst, d); if (d > 4) off++; }
+  assert.ok(worst <= most && off / a.length < share, `${what} changed: worst ${worst}, ${off} values off by more than 4`);
+}
+const scene = (el, top) => compileScene({ dur: 2, size: [640, 360], bg: '#123', el: [el].flat().map((e) => ({ x: 320, y: 180, ...e })), ...top });
+
+test('wide glows look the same on every kind of element', () => {
+  const dot = { t: 'circle', r: 40, fill: '#fff' };
+  for (const el of [
+    { ...dot, glow: '30 #f80' }, { ...dot, glow: '8' }, { ...dot, glow: '90 #0ff' }, { ...dot, glow: '25 #f808', o: 0.5 },
+    { t: 'path', d: 'star 5 120 50', fill: 'lin 0 #f00 #00f', glow: '20' }, { t: 'line', pts: [[-200, 0], [200, 30]], sw: 3, glow: '12 #0ff' },
+    { t: 'rect', w: 40, h: 20, s: 5, rot: 25, glow: '9 #f0f' }, { ...dot, x: -30, glow: '30 #fff' }, { ...dot, r: 500, y: 700, glow: '40 #fff' },
+    { t: 'text', text: 'Glow', size: 90, weight: 700, glow: '16 #f80' }, { t: 'text', text: 'Glow', size: 60, split: 'char', in: 'pop 0 0.5', glow: '16 #f80' },
+    { t: 'group', glow: '24 #f80', el: [dot, { ...dot, x: 90, glow: '10 #0f0' }, { t: 'group', x: -90, o: 0.5, el: [dot, { t: 'text', text: 'hi', fill: '#000' }] }] },
+    [{ ...dot, glow: '30 #f80' }, { ...dot, x: 120, glow: '30 #f80' }, { t: 'use', ref: 'lamp', x: 500, glow: '20 #ff0' }],
+  ]) compare(scene(el, { defs: { lamp: [{ t: 'circle', r: 20 }, { t: 'rect', w: 8, h: 60, y: 40 }] } }).svgAt(1), JSON.stringify(el).slice(0, 120));
+});
+
+test('a skewed wide glow stays close', () => {
+  // resvg blurs along the skewed axes only roughly, so the two differ a little, however finely the small picture is drawn.
+  compare(scene({ t: 'rect', w: 40, h: 20, s: 5, rot: 25, skew: 10, glow: '9 #f0f' }).svgAt(1), 'skewed', 12, 0.05);
+});
+
+test('example scenes look the same, and unrelated effects are left alone', () => {
+  for (const f of ['weather', 'planets', 'rain']) { const s = compileScene(JSON.parse(readFileSync(join(import.meta.dirname, '..', 'examples', `${f}.json`), 'utf8'))); for (const u of [0.2, 0.5, 0.8]) compare(s.svgAt(s.dur * u), `${f} at ${u}`); }
+  for (const fx of [{ glow: '5 #fff' }, { blur: 30 }, { shadow: '4 4 30 #000' }, { glow: '30 #fff', shadow: '4 4 30 #000' }, {}]) { const s = scene({ t: 'circle', r: 40, ...fx }).svgAt(0); assert.equal(lightGlows(s), s, JSON.stringify(fx)); }
+});

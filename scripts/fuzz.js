@@ -1,11 +1,12 @@
 // Change working scenes at random. Each must either draw cleanly or be rejected with a clear error.
 // Usage: npm run fuzz -- [seconds] [seed] [case]
 // Every case has its own number, so a failure can be repeated alone: npm run fuzz -- 1 <seed> <case>
-// The number is saved before drawing, because a crash in native code ends the process.
+// The number is saved before compiling, because a crash in native code ends the process.
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 import { COMMON, compileScene, SceneError, TYPES } from '../src/scene.js';
+import { lightGlows } from '../src/glow.js';
 import { ROOT } from '../src/pipeline.js';
 
 const seconds = Number(process.argv[2] ?? 20), seed = Number(process.argv[3] ?? 1), only = process.argv[4] === undefined ? undefined : Number(process.argv[4]);
@@ -37,8 +38,14 @@ const objects = (o, out = []) => { if (o && typeof o === 'object') { out.push(o)
 const elements = (o, out = []) => { for (const x of objects(o)) if (typeof x.t === 'string') out.push(x); return out; };
 
 const faults = new Map(), end = Date.now() + seconds * 1000;
-let total = 0, drawn = 0, rejected = 0;
+let total = 0, drawn = 0, rejected = 0, peak = 0;
 for (let id = only ?? 0; only === undefined ? Date.now() < end : id === only; id++) {
+  // resvg's memory is only freed when Node gets back to its event loop. Without this pause a long run
+  // grew by several GB, and four at once used up the memory of the whole computer.
+  await new Promise((r) => setImmediate(r));
+  const { rss } = process.memoryUsage();
+  peak = Math.max(peak, rss);
+  if (rss > 2e9) { console.log(`stopped before case ${id}: using ${(rss / 1e9).toFixed(1)} GB`); process.exitCode = 1; break; }
   state = Math.imul(seed, 0x9e3779b1) ^ Math.imul(id + 1, 0x85ebca6b);
   const scene = structuredClone(pick(bases)), changes = [];
   for (let i = 0; i < 1 + Math.floor(rnd() * 4); i++) {
@@ -56,17 +63,17 @@ for (let id = only ?? 0; only === undefined ? Date.now() < end : id === only; id
   const fault = (what) => { const f = faults.get(what) ?? { count: 0, example: `case ${id}: ${changes.join(' ')}` }; f.count++; faults.set(what, f); };
   total++;
   try {
-    const c = compileScene(scene);
     writeFileSync(last, `seed ${seed} case ${id}\n${changes.join(' ')}`);
+    const c = compileScene(scene);
     for (const t of [0, c.dur * 0.37, c.dur]) {
       const svg = c.svgAt(t, 0.1), bad = /NaN|undefined|Infinity|\[object|null/.exec(svg);
       if (bad) { fault(`"${bad[0]}" in the SVG`); break; }
-      if (svg.length < 400_000) new Resvg(svg, { font: { loadSystemFonts: false } }).render();
+      if (svg.length < 400_000) for (const s of new Set([svg, lightGlows(svg)])) new Resvg(s, { font: { loadSystemFonts: false } }).render();
     }
     drawn++;
   } catch (err) { if (err instanceof SceneError) rejected++; else fault(String(err.message).slice(0, 120)); }
 }
 rmSync(last, { force: true });
-console.log(`${total} scenes: ${drawn} drawn, ${rejected} rejected with a clear error, ${faults.size} kinds of fault`);
+console.log(`${total} scenes: ${drawn} drawn, ${rejected} rejected with a clear error, ${faults.size} kinds of fault, at most ${Math.round(peak / 1e6)} MB`);
 for (const [what, f] of [...faults].slice(0, 20)) console.log(`  ${f.count}x ${what}   e.g. ${f.example}`);
 if (faults.size) process.exitCode = 1;

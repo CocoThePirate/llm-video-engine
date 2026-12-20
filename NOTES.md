@@ -20,6 +20,8 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 
 - **Font families:** resvg registers `ariblk.ttf` as "Arial", not "Arial Black". Asking only for "Arial Black" silently falls back.
 - **Font loading:** resvg reloads fonts for each image, so each frame names only the files it needs. A test checks that this draws the same pixels as loading them all.
+- **Memory:** resvg's native memory is only freed when Node returns to its event loop, and every read of `image.pixels` copies the whole picture. Test loops that ignored this reached tens of GB and used up the memory of the whole PC. The fuzzer now pauses after every case and stops itself at 2 GB. Rendering was never affected: its workers return to the event loop after each frame.
+- **Wide glows:** a blur holds no fine detail, so glows of radius 8 and up are computed at 6 pixels per radius and scaled up. Planets renders 36% faster and weather 18%. At 4 pixels per radius the difference started to show.
 - **Text outlines:** even with few fonts, loading them was over half the cost of a frame with text. Text seen twice is now converted to outlines once and reused, which made the example scenes 30-60% faster. Text that changes every frame is left alone, because converting it would not pay.
 - **Colour names:** resvg draws names it does not know as black without an error, so scenes are checked against the full CSS list and only hex reaches it.
 - **RIFE timing, looping, pivots, notes:** two independent reviews found 24 bugs that the tests had missed, most of them wrong pictures without any error. Each has a regression test in `tests/review.test.js` or `tests/review2.test.js`.
