@@ -46,6 +46,7 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - **Length limit:** 300 s, tested with a 299 s video of 46 scenes at 720p60: 73 s to render, 3 GB of memory at most, sound and picture equally long. The same video at 1080p60 took 112 s and 3.7 GB. Cancelled at three points through the MCP server, it left no process or file after 2 s. The total number of pixels may not exceed two minutes of 4K at 120 fps, so that no render runs into the 30-minute time limit. The RIFE modes still refuse more than 20 GB of temporary images.
 - **Lines that draw themselves:** in a small model's map video the van ran ahead of its own route, because `draw` starts and stops gently while the van moved at constant speed. Presets now take an ease (`"draw 0.5 9 lin"`).
 - **Tests of the notes** give the readability check a minute instead of its usual 4 s. With four heavy jobs running, one test ran out of time and found nothing; the check cutting itself short on a busy computer is intended.
+- **Glows near the edge of the frame:** inside a glowing group the plain renderer loses part of a glow whose shape lies outside the frame; the small glow pictures used in videos do not. The fuzzer compared with the plain picture and so reported differences (up to 13% of values in one random scene) that were faults of its yardstick. It now cuts that picture out of a larger one. Blurs, shadows and glows at the edge were also measured with and without a see-through group around them: the same but for a few pixels.
 - **Split text** is placed letter by letter; each letter now keeps the kerning to the one before it ("To", "AV"), as in text that is not split.
 - **See-through stops in gradients:** a bare `none` takes the colour beside it, but `#f800` keeps its own orange. Treating both alike made a light jump to its new colour in one frame.
 - **RIFE input format:** RIFE turns PNGs with an alpha channel into noise. Give it RGB.
@@ -58,7 +59,6 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 
 - Text that starts to leave before its last letter has arrived is not checked for readability, because it is never there as a whole.
 - Split Japanese and Chinese text that is right-aligned sits about 1.5 px off compared with text that is not split.
-- A wide blur inside a see-through group with a glow of its own can look slightly different from the exact filter (measured: 0.4 and 0.6% of values, by at most 38 of 255; two cases in about 10,000 random scenes compared).
 - The shadow of a group is lost when its children lie more than about half a frame outside the picture, even if the shadow itself would reach into it. Set the shadow on the children instead. Drawing them would risk the native crash described above.
 - Motion graphics, explainers and stylised scenes only. It cannot make photorealistic footage.
 - Emoji are drawn in one colour, because the renderer does not support colour emoji fonts.

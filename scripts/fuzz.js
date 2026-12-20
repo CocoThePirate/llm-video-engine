@@ -39,12 +39,19 @@ const sensible = {
 const objects = (o, out = []) => { if (o && typeof o === 'object') { out.push(o); for (const v of Object.values(o)) objects(v, out); } return out; };
 const elements = (o, out = []) => { for (const x of objects(o)) if (typeof x.t === 'string') out.push(x); return out; };
 
-/** The share of values that clearly change when text outlines and small glow pictures are used, against the plain renderer. */
+/**
+ * The share of values that clearly change when text outlines and small glow pictures are used, against the plain renderer.
+ * The plain picture is drawn with a wide border and cut out of it: at the edge of its canvas the renderer loses
+ * part of a glow inside a glowing group, and the small pictures do not.
+ */
 async function difference(svg) {
   outlineText(svg); // text is replaced when it is seen a second time
   const quick = lightGlows(outlineText(svg), 2);
   if (quick === svg) return 0;
-  const [a, b] = [svg, quick].map((s) => new Resvg(s, { font: fontsFor(s) }).render().pixels);
+  const [, w, h, W, H] = /^<svg[^>]* width="(\d+)" height="(\d+)" viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg).map(Number), edge = 100, [ex, ey] = [(edge * W) / w, (edge * H) / h];
+  const wide = svg.replace(/ width="\d+" height="\d+" viewBox="[^"]+"/, ` width="${w + 2 * edge}" height="${h + 2 * edge}" viewBox="${-ex} ${-ey} ${W + 2 * ex} ${H + 2 * ey}"`);
+  const [all, b] = [wide, quick].map((s) => new Resvg(s, { font: fontsFor(s) }).render().pixels), a = Buffer.alloc(b.length);
+  for (let y = 0; y < h; y++) all.copy(a, y * w * 4, ((y + edge) * (w + 2 * edge) + edge) * 4, ((y + edge) * (w + 2 * edge) + edge + w) * 4);
   let off = 0;
   for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 24) off++;
   await new Promise((r) => setImmediate(r));
