@@ -72,6 +72,7 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - iter-61, not taken: four pictures instead of eight where two and four look alike. Few moving frames qualify (none in ball, flight, planets or weather), and the line chart example was then up to 14 levels off.
 - iter-62: `fly` takes `floor` and `bounce`, so coins, dice and popcorn land and stay. A trial model had no way to do that and let its coins drop out of the picture.
 - iter-62: notes that depend on the real start time are worked out in a walk over the finished tree (`timeNotes`). Before, iter-59 shortened `ctx.dur` inside late groups, which the code for `fall` reads too, and a crate could come to rest above its floor. A value that drawing depends on must not be changed for the sake of a note.
+- iter-63: `clip` cuts an element or group to a shape. A trial model could only squeeze its elevator doors, because nothing could disappear behind an edge. Text that a clip cuts is not judged for readability, and only text that stands still and is always cut gets a note, so lists can scroll.
 
 ## Limits
 
