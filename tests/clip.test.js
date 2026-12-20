@@ -37,3 +37,17 @@ test('clip: notes know what is cut off', async () => {
   // Two texts at the same place in two windows do not overlap when only one of them is in view.
   const hidden = { t: 'group', x: 320, y: 180, clip: 'rect 300 50', el: [{ ...line(2), id: 'below' }, R] }; assert.doesNotMatch(warn([hidden, { ...line(0), id: 'top', x: 320, y: 300, fill: '#f80' }]).join(), /overlap/);
 });
+
+test('clip: inside it the picture is the same as without it, outside is only the background', async () => {
+  const look = async (el, t) => { const s = compileScene({ dur: 4, size: [640, 360], bg: '#123', el }), px = new Resvg(s.svgAt(t)).render().pixels; await new Promise((r) => setImmediate(r)); return px; };
+  const el = [{ t: 'rect', x: 320, y: 300, w: 640, h: 90, fill: 'lin 0 #2a9d8f #e9c46a' }, { t: 'circle', r: 40, x: 200, y: 180, fill: '#e76f51', rep: { n: 5, x: 70 }, k: { 4: { y: 90 } } }, { t: 'group', x: 320, y: 120, o: 0.7, shadow: '4 6 8 #000', el: [{ t: 'path', d: 'star 5 60', fill: '#fff', spin: 40 }] }];
+  const cut = [{ t: 'group', x: 320, y: 180, clip: 'rect 320 200', el: [{ t: 'group', x: -320, y: -180, px: 0, py: 0, el }] }];
+  for (const t of [0.5, 3]) {
+    const [whole, part] = [await look(el, t), await look(cut, t)]; let inside = 0, outside = 0;
+    for (let y = 0; y < 360; y++) for (let x = 0; x < 640; x++) {
+      const i = (y * 640 + x) * 4, within = x >= 160 && x < 480 && y >= 80 && y < 280, want = within ? [whole[i], whole[i + 1], whole[i + 2]] : [0x11, 0x22, 0x33];
+      if (want.some((v, k) => Math.abs(v - part[i + k]) > 3)) within ? inside++ : outside++;
+    }
+    assert.equal(outside, 0); assert.ok(inside < 20, `${inside} pixels differ inside`); // single pixels on curved edges may
+  }
+});
