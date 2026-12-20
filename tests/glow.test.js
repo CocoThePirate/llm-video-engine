@@ -36,18 +36,26 @@ test('wide glows look the same on every kind of element', () => {
 test('copies share one picture of their glow', () => {
   const svg = scene({ t: 'circle', r: 60, fill: '#fff', glow: '12 #f80', rep: { n: 120, jit: [300, 170] } }).svgAt(1), fast = lightGlows(svg);
   assert.equal(fast.split('<image').length - 1, 1);
-  assert.equal(fast.split('<use').length - 1, 240);
+  assert.equal(fast.split('<use').length - 1, 120);
   assert.ok(fast.length < 200_000, `${fast.length} characters`);
   compare(svg, '120 copies', 60, 0.005); // the small differences at the edges of 120 overlapping circles add up
+});
+
+test('the empty surroundings of a glow are not part of its picture', () => {
+  // Letters may travel 150 px while they enter, so the region of split text is much larger than the text.
+  const svg = scene({ t: 'text', text: 'Glow', split: 'word', in: 'rise 0 0.5', size: 54, x: 320, y: 180, glow: '14 #6cf' }).svgAt(1.5), fast = lightGlows(svg);
+  const [, w, h] = /<image[^>]* width="([\d.]+)" height="([\d.]+)"/.exec(fast), [, rw, rh] = /<filter[^>]* width="([\d.]+)" height="([\d.]+)"/.exec(svg);
+  assert.ok(w * h < rw * rh * 0.6, `${w}x${h} of ${rw}x${rh}`);
+  compare(svg, 'cropped glow');
 });
 
 test('small images and very many large glows use the filter, which is faster or lighter there', () => {
   const dots = (r, n) => compileScene({ dur: 2, el: [{ t: 'circle', r, x: 640, y: 360, glow: '10 #f80', rep: { n, jit: [600, 300] } }] });
   const small = dots(40, 3).svgAt(1, 0.25);
   assert.equal(lightGlows(small), small);
-  const many = lightGlows(dots(630, 120).svgAt(1)), copies = (many.split('<use').length - 1) / 2, [, w, h] = /<svg[^>]*>.*?<image[^>]* width="([\d.]+)" height="([\d.]+)"/.exec(many);
+  const many = lightGlows(dots(630, 120).svgAt(1)), copies = many.split('<use').length - 1, [, w, h] = /<svg[^>]*>.*?<image[^>]* width="([\d.]+)" height="([\d.]+)"/.exec(many);
   assert.ok(copies > 0 && copies < 120, `${copies} copies`);
-  assert.ok(copies * 2 * 4 * w * h * 0.36 <= 66e6, `${copies} copies of ${w}x${h}`);
+  assert.ok(copies * 4 * w * h * 0.36 <= 66e6, `${copies} copies of ${w}x${h}`);
   assert.ok(many.includes('filter="url('), 'the rest keep their filter');
 });
 

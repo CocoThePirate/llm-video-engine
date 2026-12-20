@@ -23,16 +23,32 @@ function closing(svg, from) {
   return -1;
 }
 
+/** The part of a picture that is not empty, with two pixels around it: left, top, right, bottom. */
+function litPart(px, W, H) {
+  const b = [W, H, -1, -1];
+  for (let y = 0, i = 3; y < H; y++) for (let x = 0; x < W; x++, i += 4) if (px[i]) { if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; b[3] = y; }
+  return b[2] < 0 ? [0, 0, 1, 1] : [Math.max(0, b[0] - 2), Math.max(0, b[1] - 2), Math.min(W, b[2] + 3), Math.min(H, b[3] + 3)];
+}
+
 function picture(inner, defs, [x, y, w, h], [W, H], sd, flood) {
   const key = `${x} ${y} ${w} ${h} ${sd} ${flood}${inner}${inner.includes('url(#') ? defs : ''}`;
   let made = pictures.get(key);
   if (!made) {
     const area = `x="${x}" y="${y}" width="${w}" height="${h}"`;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="none">${defs.replace('</defs>', `<filter id="wide" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" ${area}><feGaussianBlur in="SourceGraphic" stdDeviation="${sd}" result="g0"/>${flood}</filter></defs>`)}<g filter="url(#wide)">${inner}</g></svg>`;
-    const png = new Resvg(svg, { font: fontsFor(svg) }).render().asPng().toString('base64');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="none">${defs.replace('</defs>', `<filter id="wide" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" ${area}><feGaussianBlur in="SourceGraphic" stdDeviation="${sd}" result="g0"/>${flood}<feMerge><feMergeNode in="g0"/><feMergeNode in="g0"/></feMerge></filter></defs>`)}<g filter="url(#wide)">${inner}</g></svg>`;
+    let small = new Resvg(svg, { font: fontsFor(svg) }).render(), shown = area;
+    const [left, top, right, bottom] = litPart(small.pixels, W, H);
+    // Scaling the picture up is now the main cost, so empty surroundings are cut off. Cropping is exact;
+    // drawing the blur again on a smaller canvas is not.
+    if ((right - left) * (bottom - top) < W * H * 0.8) {
+      small = new Resvg(svg, { font: fontsFor(svg), crop: { left, top, right, bottom } }).render();
+      const ux = w / W, uy = h / H;
+      shown = `x="${+x + left * ux}" y="${+y + top * uy}" width="${(right - left) * ux}" height="${(bottom - top) * uy}"`;
+    }
+    const png = small.asPng().toString('base64');
     // Named after its content, so an id never means two different pictures.
     const id = `w${createHash('sha1').update(key).digest('hex').slice(0, 16)}`;
-    made = { id, image: `<image id="${id}" ${area} preserveAspectRatio="none" href="data:image/png;base64,${png}"/>` };
+    made = { id, image: `<image id="${id}" ${shown} preserveAspectRatio="none" href="data:image/png;base64,${png}"/>` };
     if (pictures.size > 200 || kept > MOST_KEPT) { pictures.clear(); kept = 0; }
     pictures.set(key, made);
     kept += made.image.length;
@@ -41,7 +57,7 @@ function picture(inner, defs, [x, y, w, h], [W, H], sd, flood) {
 }
 
 /**
- * Replace the filter of every wide glow with a small picture of it, drawn twice as the filter would.
+ * Replace the filter of every wide glow with a small picture of it. The filter lays the glow down twice, and so does the picture.
  * Copies share one picture.
  */
 export function lightGlows(svg, smallest = SMALLEST) {
@@ -53,7 +69,7 @@ export function lightGlows(svg, smallest = SMALLEST) {
   const all = () => (used.size ? defs.replace('</defs>', () => `${[...used.values()].join('')}</defs>`) : defs);
   for (const [, id, x, y, w, h, sd, flood = ''] of defs.matchAll(GLOW)) {
     if (!(sd * scale >= smallest && w > 0 && h > 0)) continue;
-    const size = [w, h].map((v) => Math.max(1, Math.ceil((v * SAMPLES) / sd))), cost = size[0] * size[1] * 8; // drawn twice
+    const size = [w, h].map((v) => Math.max(1, Math.ceil((v * SAMPLES) / sd))), cost = size[0] * size[1] * 4;
     const ref = ` filter="url(#${id})"`;
     for (let at = svg.indexOf(ref); at >= 0; at = svg.indexOf(ref, at + 1)) {
       const open = svg.indexOf('>', at) + 1, end = svg.startsWith('<g ', svg.lastIndexOf('<', at)) ? closing(svg, open) : -1;
@@ -68,7 +84,7 @@ export function lightGlows(svg, smallest = SMALLEST) {
         used.set(`l${id}`, `<filter id="l${id}" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}"><feOffset dx="0" dy="0"/></filter>`);
         limit = ` filter="url(#l${id})"`;
       }
-      svg = svg.slice(0, at) + limit + svg.slice(at + ref.length, open) + `<use href="#${made.id}"/>`.repeat(2) + svg.slice(open);
+      svg = svg.slice(0, at) + limit + svg.slice(at + ref.length, open) + `<use href="#${made.id}"/>` + svg.slice(open);
     }
   }
   return used.size ? svg.replace(defs, all) : svg;
