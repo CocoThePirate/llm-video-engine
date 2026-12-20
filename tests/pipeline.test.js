@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { createVideo, findRife, probe, ROOT, run } from '../src/pipeline.js';
+import { createVideo, findRife, pickGpu, probe, ROOT, run } from '../src/pipeline.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'lve-test-'));
 test.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -96,4 +96,12 @@ test('motion blur smears a moving edge but leaves still areas exact', async () =
   const row = async (f) => Promise.all([176, 182, 188, 194, 200].map(async (x) => (await pixel(f, 15, x, 90))[0]));
   const partial = (v) => v.filter((r) => r > 60 && r < 225).length;
   assert.ok(partial(await row(soft.path)) > partial(await row(sharp.path)), 'blurred edge should have more in-between values');
+});
+
+test('the discrete GPU is chosen over a built-in one listed first', () => {
+  const list = (...names) => names.map((n, i) => `[${i} ${n}]  queueC=1[2]\n[${i} ${n}]  fp16-p/s/a=1/1/1`).join('\n');
+  assert.equal(pickGpu(list('AMD Radeon 780M Graphics', 'NVIDIA GeForce RTX 5070 Laptop GPU')), '1');
+  assert.equal(pickGpu(list('Intel(R) UHD Graphics', 'AMD Radeon RX 7800 XT')), '1');
+  assert.equal(pickGpu(list('Apple M3')), undefined);
+  assert.equal(pickGpu(''), undefined);
 });

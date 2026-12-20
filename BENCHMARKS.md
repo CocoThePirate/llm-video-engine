@@ -13,6 +13,7 @@ Token counts are estimates (3 characters per token), because Claude's tokenizer 
 | iter-1 | 342 | 866 | 323 | 548 | 478 |
 | iter-2 | 342 | 683 | 323 | 548 | 328 |
 | iter-3 | 133 | 683 | 323 | 548 | 328 |
+| iter-5 | 133 | 684 | 323 | 548 | 328 |
 
 ## Render time (seconds)
 
@@ -22,6 +23,7 @@ Token counts are estimates (3 characters per token), because Claude's tokenizer 
 | iter-1 | 0.8 | 1.48 | 1.42 | 2.26 | 1.57 |
 | iter-2 | 0.79 | 1.46 | 1.45 | 2.26 | 1.82 |
 | iter-3 | 0.83 | 1.48 | 1.43 | 2.3 | 1.83 |
+| iter-5 | 0.84 | 1.53 | 1.51 | 2.34 | 1.85 |
 
 ## File size (KB)
 
@@ -31,9 +33,11 @@ Token counts are estimates (3 characters per token), because Claude's tokenizer 
 | iter-1 | 87 | 283 | 452 | 492 | 346 |
 | iter-2 | 87 | 290 | 452 | 492 | 260 |
 | iter-3 | 92 | 290 | 452 | 492 | 260 |
+| iter-5 | 92 | 290 | 452 | 492 | 260 |
 
 ## RIFE modes (single runs)
 
 | cycle | mode | ball | characters | morph | parallax | typography |
 |---|---|---:|---:|---:|---:|---:|
 | iter-0 | rife | 10.59s | 16.53s | 16.23s | 16.11s | 14.41s |
+| iter-5 | hybrid | 8.45s | 10.24s | 10.35s | 10.72s | 9.45s |

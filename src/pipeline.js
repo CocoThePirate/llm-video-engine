@@ -14,7 +14,7 @@ const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
 const MIN_FREE_BYTES = 5e9;
 
 /** Run a program with a time limit, keeping only the tail of its output. */
-export function run(cmd, args, { timeout = 600_000, cwd, feed } = {}) {
+export function run(cmd, args, { timeout = 600_000, cwd, feed, withStderr } = {}) {
   return new Promise((ok, fail) => {
     const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: [feed ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     let out = '', err = '', fed = Promise.resolve(), timedOut = false;
@@ -25,7 +25,7 @@ export function run(cmd, args, { timeout = 600_000, cwd, feed } = {}) {
     child.on('close', async (code) => {
       clearTimeout(timer);
       const fedError = await fed.then(() => null, (e) => e);
-      if (code === 0 && !fedError) ok(out);
+      if (code === 0 && !fedError) ok(withStderr ? out + err : out);
       else fail(code === 0 ? fedError : new Error(`${cmd} ${timedOut ? `timed out after ${timeout / 1000}s` : `exited with code ${code}`}: ${err.trim().split('\n').slice(-6).join('\n')}`));
     });
     if (feed) {
@@ -57,6 +57,25 @@ export function findRife() {
   rifeCache = null;
   if (existsSync(base)) for (const d of readdirSync(base)) if (existsSync(join(base, d, exe))) rifeCache = join(base, d, exe);
   return rifeCache;
+}
+
+/** Pick the discrete GPU from RIFE's device list; laptops often list the slow built-in one first. */
+export function pickGpu(listing) {
+  const names = new Map([...listing.matchAll(/^\[(\d+) ([^\]]+)\]/gm)].map((m) => [m[1], m[2]]));
+  for (const kind of [/nvidia|geforce|rtx|quadro/i, /radeon rx|radeon pro|\barc\b/i]) for (const [id, name] of names) if (kind.test(name)) return id;
+  return undefined;
+}
+
+let gpuCache;
+async function rifeGpu(exe, work) {
+  if (process.env.RIFE_GPU) return process.env.RIFE_GPU;
+  if (gpuCache === undefined) {
+    // With an empty input folder RIFE prints its device list and exits.
+    const empty = join(work, 'empty');
+    await mkdir(empty);
+    gpuCache = run(exe, ['-i', empty, '-o', empty, '-m', 'rife-v4.6'], { cwd: dirname(exe), timeout: 20_000, withStderr: true }).then(pickGpu, () => undefined);
+  }
+  return gpuCache;
 }
 
 // Tag and convert as BT.709; ffmpeg's default BT.601 maths shifts colours in HD players.
@@ -104,12 +123,14 @@ async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, 
   try {
     const inDir = join(work, 'in'), outDir = join(work, 'out');
     await mkdir(inDir); await mkdir(outDir);
+    const gpu = await rifeGpu(exe, work);
     const count = Math.max(2, Math.round(scene.dur * sourceFps));
     // Anchors are spread so that the first and last output frames land on real renders.
     const times = Array.from({ length: count }, (_, i) => (i * (scene.frames - 1)) / (count - 1) / scene.fps);
     const { width, height } = { width: scene.W, height: scene.H };
-    await rasterize(spec, times, (px, i) => run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-i', '-', '-pix_fmt', 'rgb24', join(inDir, `${String(i).padStart(8, '0')}.png`)], { feed: (write) => write(px), timeout: 30_000 }));
-    await run(exe, ['-i', inDir, '-o', outDir, '-n', String(scene.frames), '-m', model, '-f', '%08d.png'], { cwd: dirname(exe), timeout: 900_000 });
+    // One ffmpeg writes every anchor; low PNG compression is faster and the files are deleted straight after.
+    await run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-i', '-', '-pix_fmt', 'rgb24', '-compression_level', '1', join(inDir, '%08d.png')], { feed: (write) => rasterize(spec, times, write) });
+    await run(exe, ['-i', inDir, '-o', outDir, '-n', String(scene.frames), '-m', model, '-f', '%08d.png', ...(gpu ? ['-g', gpu] : [])], { cwd: dirname(exe), timeout: 900_000 });
     const made = readdirSync(outDir).length;
     if (made < scene.frames) throw new Error(`RIFE produced ${made} of ${scene.frames} frames`);
     await run(FFMPEG, ['-v', 'error', '-y', '-framerate', String(scene.fps), '-i', join(outDir, '%08d.png'), ...audioArgs.input, ...x264(crf, preset), ...audioArgs.output, '-t', String(scene.dur), out]);
