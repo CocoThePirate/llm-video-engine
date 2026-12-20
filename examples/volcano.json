@@ -1,0 +1,17 @@
+{"audio":{"music":"tense","vol":0.5,"sfx":{"4":"thud"}},
+"defs":{"mountain":[
+ {"t":"path","d":"M-430 0Q-200 -90 -80 -330L80 -330Q200 -90 430 0Z","fill":"lin 90 #6a5148 #3a2c2a"},
+ {"t":"ellipse","y":-330,"w":160,"h":26,"fill":"#ff7a2a"}]},
+"scenes":[
+ {"dur":4,"bg":"lin 90 #8fc7e8 #f6dcc0","el":[
+  {"t":"use","ref":"mountain","x":640,"y":620},
+  {"t":"rect","x":640,"y":670,"w":1280,"h":110,"fill":"#57733f"},
+  {"t":"text","text":"How a volcano erupts","x":640,"y":120,"size":64,"weight":700,"fill":"#2b2230","in":"rise 0.3"},
+  {"t":"text","text":"Pressure builds under the mountain","x":640,"y":185,"size":32,"fill":"#2b2230","in":"fade 1.2"}]},
+ {"dur":7,"bg":"lin 90 #1b1430 #7a3b3a","in":"cut","cam":{"k":{"0":{"x":640},"0.1":{"x":628},"0.2":{"x":652},"0.3":{"x":632},"0.45":{"x":646},"0.6":{"x":640}}},"el":[
+  {"id":"smoke","t":"circle","r":30,"x":640,"y":290,"fill":"#5b5060","o":0.6,"k":{"0":{"s":0.5},"4":{"s":3}},"out":"fade 2 2","fly":{"speed":90,"spread":40,"g":-10},"rep":{"n":26,"at":0.2}},
+  {"id":"lava","t":"circle","r":10,"x":640,"y":300,"loop":1.7,"fly":{"speed":820,"spread":50},"rep":{"n":60,"jit":[40,0,1.7],"vals":{"fill":["#ff6a2a","#ffb53a","#e8402a"]}}},
+  {"t":"use","ref":"mountain","x":640,"y":620},
+  {"id":"stream","t":"path","d":"M20 -322Q60 -200 110 -150T190 -10","x":640,"y":620,"stroke":"#ff6a2a","sw":22,"glow":"14 #ff6a2a","in":"draw 1 4"},
+  {"t":"rect","x":640,"y":670,"w":1500,"h":110,"fill":"#2c3626"},
+  {"t":"text","text":"Lava, ash and gas shoot out","x":640,"y":668,"size":34,"weight":600,"depth":0,"in":"fade 1"}]}]}
