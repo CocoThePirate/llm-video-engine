@@ -61,7 +61,14 @@ export function lightGlows(svg, smallest = SMALLEST) {
       const inner = svg.slice(open, end), made = picture(inner, /"#w/.test(inner) ? all() : defs, [x, y, w, h], size, Number(sd), flood);
       used.set(made.id, made.image);
       bytes += cost;
-      svg = svg.slice(0, at) + svg.slice(at + ref.length, open) + `<use href="#${made.id}"/>`.repeat(2) + svg.slice(open);
+      // On a see-through group the filter also limits its layer to what is in view. Without that limit resvg
+      // panics when the group is several frames wide, so a filter that changes nothing takes its place.
+      let limit = '';
+      if (svg.slice(svg.lastIndexOf('<', at), at).includes(' opacity="')) {
+        used.set(`l${id}`, `<filter id="l${id}" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}"><feOffset dx="0" dy="0"/></filter>`);
+        limit = ` filter="url(#l${id})"`;
+      }
+      svg = svg.slice(0, at) + limit + svg.slice(at + ref.length, open) + `<use href="#${made.id}"/>`.repeat(2) + svg.slice(open);
     }
   }
   return used.size ? svg.replace(defs, all) : svg;

@@ -199,7 +199,9 @@ function rightEdge(text, attrs) {
 export function textWidth(text, p) {
   if (!text) return 0;
   const at100 = textRuns(text, p).reduce((sum, r) => sum + rightEdge(`${r.text}|`, r.attrs) - rightEdge('|', r.attrs), 0);
-  return (at100 * p.size) / 100 + [...text].length * p.ls;
+  // Spacing follows every visible character; a family emoji is one, though it is made of several.
+  const count = !p.ls || /^[\x00-\x7e]*$/.test(text) ? text.length : [...graphemes.segment(text)].length;
+  return (at100 * p.size) / 100 + count * p.ls;
 }
 
 // Japanese, Chinese, Thai, Lao and Khmer are written without spaces, so their words have to be found.
@@ -233,14 +235,14 @@ export function wrapText(text, p) {
 }
 
 // Letters of these scripts join or run right to left, so they cannot be placed one by one.
-export const joinedScript = (text) => /[\u0590-\u08ff\u0900-\u0dff\ufb1d-\ufefc]/.test(text);
+export const joinedScript = (text) => /[\u0590-\u08ff\u0900-\u0dff\ufb1d-\ufdff\ufe70-\ufefc]/.test(text); // not \ufe0f, which only asks for the emoji form of a sign
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /** Place each character or word of a block relative to its (x, y) origin. */
 export function layoutPieces(text, p, unit) {
   const lines = wrapText(text, p), lh = p.size * 1.15, pieces = [];
   lines.forEach((line, row) => {
-    const total = textWidth(line, p), y = p.size * 0.35 - ((lines.length - 1) * lh) / 2 + row * lh;
+    const total = textWidth(line, p) - p.ls, y = p.size * 0.35 - ((lines.length - 1) * lh) / 2 + row * lh;
     const x0 = { l: 0, r: -total }[p.anchor] ?? -total / 2;
     let prefix = '';
     for (const part of unit === 'word' ? (NO_SPACES.test(line) ? breakable(line).map(([, word], i, all) => word + (all[i + 1]?.[0] ?? '')) : line.split(/(?<= )/)) : Array.from(graphemes.segment(line), (g) => g.segment)) {

@@ -152,7 +152,7 @@ function compileElement(spec, where, ctx) {
   const called = spec.id ? `"${spec.id}"` : where, text = typeof spec.text === 'number' ? String(spec.text) : spec.text;
   if (unit && (type !== 'text' || COUNTER.test(text) || tracks.text)) ctx.notes.push(`${called} uses ${spec.split ? '"split"' : '"type"'}, which only works on text elements with fixed text; it appears all at once`);
   if (type === 'text' && unit && typeof text === 'string' && !COUNTER.test(text) && !joinedScript(text) && !tracks.text) {
-    node.size0 = tracks.size ? tracks.size(0) : spec.size ?? DEFAULTS.size;
+    node.size0 = (tracks.size ? tracks.size(0) : spec.size ?? DEFAULTS.size) || 100; // laid out once, then scaled, so not at 0
     node.pieces = layoutPieces(text, suitFont(text, { ...DEFAULTS, ...spec, size: node.size0 }), unit);
     // Typing spreads the characters over the preset's duration; other presets overlap.
     node.stagger = spec.stagger ?? (node.enter?.name === 'type' ? node.enter.length / Math.max(1, node.pieces.length) : unit === 'char' ? 0.03 : 0.1);
@@ -183,9 +183,12 @@ function compileElement(spec, where, ctx) {
   // A group placed by its children alone has its origin in the frame's corner. Scaling or turning it on
   // entry about that corner would make it fly across the screen, so it uses its children's middle.
   const turning = [node.enter, node.exit].map((q) => q?.name).filter((q) => ['pop', 'zoom', 'spin', 'grow'].includes(q));
-  if (node.children && turning.length && ready && !['x', 'y', 'px', 'py', 's', 'sx', 'sy', 'rot', 'skew', 'spin', 'along', 'base', 'fall'].some(uses)) {
+  if (node.children && turning.length && ready && !spec.x && !spec.y && !['px', 'py', 's', 'sx', 'sy', 'rot', 'skew', 'spin', 'along', 'base', 'fall'].some(uses)) {
     const b = bounds(node, propsAt(node, 0), [1, 0, 0, 1, 0, 0]);
-    if (b) node.middle = [(b[0] + b[2]) / 2, turning.includes('grow') ? b[3] : (b[1] + b[3]) / 2];
+    // Where x or y moves, the origin may have been chosen on purpose, such as a character's feet. It then lies on or in the children.
+    const inside = (i) => b[i] < -1 && b[i + 2] > 1, touches = (i) => b[i] <= 1 && b[i + 2] >= -1;
+    const chosen = b && (uses('x') || uses('y')) && ((inside(0) && touches(1)) || (inside(1) && touches(0)));
+    if (b && !chosen) node.middle = [(b[0] + b[2]) / 2, turning.includes('grow') ? b[3] : (b[1] + b[3]) / 2];
   }
   if (spec.along !== undefined && ready) {
     if (!uses('p')) ctx.notes.push(`${called} has "along" but no "p", so it stays at the start of the path; key p from 0 to 1`);
@@ -365,10 +368,25 @@ function matrixOf(p, x = p.x, y = p.y) {
 
 const pointsOf = (type, p) => (type === 'line' ? p.pts : (typeof p.d === 'string' ? parsePath(p.d) : p.d.subs).flatMap((s) => [s.start, ...s.segs.flatMap((g) => [[g[0], g[1]], [g[2], g[3]], [g[4], g[5]]])]));
 
-/** The box an element fills under matrix m, without strokes or effects. Children count as they are at their start. */
-function bounds(node, p, m) {
+/** Points on the curves of a path. Its control points can lie far outside it. */
+function tracePath(d) {
+  const at = (a, b, c, e, t) => { const u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * e; };
+  return (typeof d === 'string' ? parsePath(d) : d.subs).flatMap((s) => {
+    let from = s.start;
+    return [from, ...s.segs.flatMap((g) => { const [x, y] = from; from = [g[4], g[5]]; return Array.from({ length: 16 }, (_, i) => [at(x, g[0], g[2], g[4], (i + 1) / 16), at(y, g[1], g[3], g[5], (i + 1) / 16)]); })];
+  });
+}
+
+/**
+ * The box an element fills under matrix m, without strokes or effects. Children count as they are at their
+ * start; with `steady`, those that come later or show only for a while are left out if others remain.
+ */
+function bounds(node, p, m, steady = false) {
   const { type } = node;
-  if (node.children) return node.children.reduce((b, c) => { const q = propsAt(c, 0), inner = bounds(c, q, mul(m, matrixOf(q))); return inner ? union(b, inner) : b; }, undefined);
+  if (node.children) {
+    const lasting = steady ? node.children.filter((c) => !c.spec.show && !(c.enter && c.enter.start + (c.spec.at ?? 0) > 0.05) && propsAt(c, 0).o > 0.001) : [];
+    return (lasting.length ? lasting : node.children).reduce((b, c) => { const q = propsAt(c, 0), inner = bounds(c, q, mul(m, matrixOf(q)), steady); return inner ? union(b, inner) : b; }, undefined);
+  }
   if (type === 'circle' || type === 'ellipse') {
     const rx = type === 'circle' ? p.r : p.w / 2, ry = type === 'circle' ? p.r : p.h / 2, x = Math.hypot(m[0] * rx, m[2] * ry), y = Math.hypot(m[1] * rx, m[3] * ry);
     return [m[4] - x, m[5] - y, m[4] + x, m[5] + y];
@@ -378,10 +396,10 @@ function bounds(node, p, m) {
     const lines = wrapText(p.text, p), w = Math.max(...lines.map((l) => textWidth(l, p))), x = { l: 0, r: -w }[p.anchor] ?? -w / 2, half = (((lines.length - 1) * 1.15) / 2 + 0.35) * p.size;
     return mapBox([x, -half, x + w, half], m);
   }
-  return pointsOf(type, p).reduce((b, [x, y]) => union(b, mapBox([x, y, x, y], m)), undefined);
+  return (type === 'line' ? p.pts : tracePath(p.d)).reduce((b, [x, y]) => union(b, mapBox([x, y, x, y], m)), undefined);
 }
 /** How far an element reaches below its own y. */
-const bottomOf = (node, p) => bounds(node, p, matrixOf(p, 0, 0))?.[3] ?? 0;
+const bottomOf = (node, p) => bounds(node, p, matrixOf(p, 0, 0), true)?.[3] ?? 0;
 
 /** `lead` is how much of the time before 0 came from rep's stagger; anything earlier is before the element's start. */
 function propsAt(node, t, lead = 0) {
@@ -456,19 +474,20 @@ function effectReach(p) {
   return pad;
 }
 
-function effects(p, defs, box) {
+function effects(p, defs, box, [kx, ky] = [1, 1]) {
   let body = '', input = 'SourceGraphic';
-  if (p.blur > 0.05) { body += `<feGaussianBlur in="${input}" stdDeviation="${num(p.blur)}" result="b"/>`; input = 'b'; }
+  const spread = (n) => { const [x, y] = [num(n * kx), num(n * ky)]; return x === y ? x : `${x} ${y}`; };
+  if (p.blur > 0.05) { body += `<feGaussianBlur in="${input}" stdDeviation="${spread(p.blur)}" result="b"/>`; input = 'b'; }
   if (p.glow) {
     const [size, color] = paintParts(p.glow);
-    body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(size) || 0))}" result="g0"/>`;
+    body += `<feGaussianBlur in="${input}" stdDeviation="${spread(Math.max(0, parseFloat(size) || 0))}" result="g0"/>`;
     if (color) body += `<feFlood flood-color="${ink(color)}"/><feComposite in2="g0" operator="in" result="g0"/>`;
     body += `<feMerge result="g"><feMergeNode in="g0"/><feMergeNode in="g0"/><feMergeNode in="${input}"/></feMerge>`;
     input = 'g';
   }
   if (p.shadow) {
-    const [dx, dy, sd, color = '#0008'] = paintParts(p.shadow), v = (n) => num(parseFloat(n) || 0);
-    body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(sd) || 0))}"/><feOffset dx="${v(dx)}" dy="${v(dy)}" result="s0"/><feFlood flood-color="${ink(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
+    const [dx, dy, sd, color = '#0008'] = paintParts(p.shadow), v = (n, k) => num((parseFloat(n) || 0) * k);
+    body += `<feGaussianBlur in="${input}" stdDeviation="${spread(Math.max(0, parseFloat(sd) || 0))}"/><feOffset dx="${v(dx, kx)}" dy="${v(dy, ky)}" result="s0"/><feFlood flood-color="${ink(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
   }
   if (!body) return '';
   return ` filter="${defs.add(`<filter id="ID" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${num(box[0])}" y="${num(box[1])}" width="${num(box[2] - box[0])}" height="${num(box[3] - box[1])}">${body}</filter>`)}"`;
@@ -492,11 +511,15 @@ function mapBox(b, m) {
 // off screen (just outside is fine). Dropping everything with less than about a pixel inside the
 // frame avoids that and saves time. Something thin but wholly inside is kept: previews are small.
 const zoomOf = (m) => Math.max(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3]));
+// It also panics when a see-through child lies two frames or more from the edge where the layer it is in starts,
+// even if it is in view. So a layer starts less than half a frame outside the picture, and things that only
+// matter for a glow or blur around them are kept up to the same distance.
+const FURTHEST = 0.48; // frames
 const TOO_BIG = 1e7; // pixels; scales multiply through groups, so the limits on single values are not enough
 function onScreen(box, m, canvas, pad = 0) {
   const b = mapBox(box, m);
   if (!(b[2] - b[0] < TOO_BIG && b[3] - b[1] < TOO_BIG)) return false;
-  const shows = (lo, hi, size) => Math.min(hi, size + pad) - Math.max(lo, -pad) > 1.01 || (lo >= -pad && hi <= size + pad);
+  const shows = (lo, hi, size) => { const d = Math.min(pad, size * FURTHEST); return Math.min(hi, size + d) - Math.max(lo, -d) > 1.01 || (lo >= -d && hi <= size + d); };
   return shows(b[0], b[2], canvas[0]) && shows(b[1], b[3], canvas[1]);
 }
 
@@ -505,22 +528,40 @@ function onScreen(box, m, canvas, pad = 0) {
  * the whole region, so a blurred shape under a strong zoom could otherwise ask for hundreds of gigabytes.
  * Half a frame of margin is kept at most: only blurs wider than that could show a difference.
  */
-function filterBox(box, m, canvas, reach, pad) {
+function filterBox(box, m, canvas, reach, pad, always = false) {
   const b = mapBox(box, m), det = m[0] * m[3] - m[1] * m[2];
-  if ((b[2] - b[0] <= canvas[0] * 1.9 && b[3] - b[1] <= canvas[1] * 1.9) || Math.abs(det) < 1e-9) return box;
+  if ((!always && b[2] - b[0] <= canvas[0] * 1.9 && b[3] - b[1] <= canvas[1] * 1.9) || Math.abs(det) < 1e-9) return box;
   const back = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
   const margin = Math.min(reach * zoomOf(m) + 2, Math.max(...canvas) / 2) + pad;
-  const v = mapBox(grow([0, 0, canvas[0], canvas[1]], margin), back);
+  const [dx, dy] = [0, 1].map((i) => Math.min(margin, canvas[i] * FURTHEST)), v = mapBox([-dx, -dy, canvas[0] + dx, canvas[1] + dy], back);
   return [Math.max(box[0], v[0]), Math.max(box[1], v[1]), Math.min(box[2], v[2]), Math.min(box[3], v[3])];
 }
 
 /**
- * A see-through group is drawn on a layer of its own that starts at the group's far edge. resvg panics
- * when something inside then lies more than two frames from that edge, even if it is in view. A filter
- * that changes nothing limits the layer to the visible part.
+ * Anything see-through is drawn on a layer of its own that starts at its far edge. resvg panics when
+ * something inside then lies more than two frames from that edge, even if it is in view. A filter that
+ * changes nothing limits the layer to the visible part. It is needed as soon as the box reaches half a
+ * frame outside: boxes of turned shapes are too large, so the shape itself may be far beyond the edge.
  */
+const reachesOut = (b, canvas) => [0, 1].some((i) => b[i] < -0.5 * canvas[i] || b[i + 2] > 1.5 * canvas[i]);
+const invert = (m) => { const d = m[0] * m[3] - m[1] * m[2]; return Math.abs(d) < 1e-9 ? undefined : [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]; };
+/**
+ * A group with its opacity and effects. On a turned group, a region that covers the frame would start far
+ * outside it, so there the region is set in screen coordinates: undo the parent's transform, then repeat it.
+ */
+function layer(tf, inner, p, box, m, parent, canvas, pad, defs) {
+  const see = p.o < 0.999 ? ` opacity="${num(p.o)}"` : '', reach = effectReach(p), b = mapBox(box, m), back = invert(parent);
+  const cut = filterBox(box, m, canvas, reach, pad), own = effects(p, defs, cut), limited = !own && see && reachesOut(b, canvas);
+  if (!(own ? cut !== box : limited) || !back || (Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9)) return `<g transform="${tf}"${see}${own || (limited ? layerLimit(box, m, canvas, pad, defs) : '')}>${inner}</g>`;
+  const still = [1, 0, 0, 1, 0, 0], matrix = (q) => `matrix(${q.map((v) => Number(v.toPrecision(10))).join(' ')})`;
+  // The renderer scales effects by these two factors, whatever the angle.
+  const scale = [Math.hypot(m[0], m[2]), Math.hypot(m[1], m[3])];
+  const region = own ? effects(p, defs, filterBox(b, still, canvas, reach * zoomOf(m), pad), scale) : layerLimit(b, still, canvas, pad, defs);
+  return `<g transform="${matrix(back)}"${see}${region}><g transform="${matrix(parent)}${tf}">${inner}</g></g>`;
+}
+
 function layerLimit(box, m, canvas, pad, defs) {
-  const cut = filterBox(box, m, canvas, 0, pad);
+  const cut = filterBox(box, m, canvas, 0, pad, true);
   return cut === box ? '' : ` filter="${defs.add(`<filter id="ID" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${num(cut[0])}" y="${num(cut[1])}" width="${num(cut[2] - cut[0])}" height="${num(cut[3] - cut[1])}"><feOffset dx="0" dy="0"/></filter>`)}"`;
 }
 
@@ -599,7 +640,7 @@ function shape(type, p, defs) {
     return lines.map((line, i) => {
       const runs = textRuns(line, p), y = y0 + i * lh, blend = [p.fill, p.stroke].some((v) => v !== undefined && paintParts(v).length > 1);
       if (runs.length === 1 && !blend) return `<text xml:space="preserve" y="${num(y)}"${runs[0].attrs} text-anchor="${anchor}"${textSize(p)}${style(p, defs)}>${esc(line)}</text>`;
-      const w = textWidth(line, p), x = { l: 0, r: -w }[p.anchor] ?? -w / 2, box = [x, y - p.size * 1.07, x + w, y + p.size * 0.26];
+      const w = textWidth(line, p) - p.ls, x = { l: 0, r: -w }[p.anchor] ?? -w / 2, box = [x, y - p.size * 1.07, x + w, y + p.size * 0.26];
       // In real coordinates, so that outlines of this text can be reused: they have a different box of their own.
       return drawRuns(runs, p, x, y, style(p, defs, false, box, box));
     }).join('');
@@ -776,7 +817,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   if (p.skew) tf += `skewX(${num(p.skew)})`;
   if (sx !== 1 || sy !== 1) tf += `scale(${num(sx)} ${num(sy)})`;
   if (p.px || p.py) tf += `translate(${num(-p.px)} ${num(-p.py)})`;
-  return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, filterBox(box, full, canvas, effectReach(p), pad)) || (p.o < 0.999 && (node.children || node.pieces) ? layerLimit(box, full, canvas, pad, defs) : '')}>${inner}</g>`, box: mapBox(box, local) };
+  return { svg: layer(`${cam?.tf ?? ''}${tf}`, inner, p, box, full, parent, canvas, pad, defs), box: mapBox(box, local) };
 }
 
 function renderSvg(scene, t, scale = 1, canvas = [scene.W * scale, scene.H * scale]) {

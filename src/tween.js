@@ -71,16 +71,26 @@ const hex = (v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).pa
 export const toHex = (v) => `#${v.slice(0, 3).map(hex).join('')}${v[3] < 0.999 ? hex(v[3]) : ''}`;
 
 /** Mix in OKLab, so blue to yellow does not pass through grey mud. */
-export function mixColor(a, b, t) {
+export function mixColor(a, b, t, keepHue = false) {
   const p = parseColor(a), q = parseColor(b);
   if (!p || !q) return t < 1 ? a : b;
   // Fading from "none" should keep the visible colour, not darken towards black.
-  if (p[3] === 0) p.splice(0, 3, q[0], q[1], q[2]);
-  if (q[3] === 0) q.splice(0, 3, p[0], p[1], p[2]);
+  if (p[3] === 0 && !keepHue) p.splice(0, 3, q[0], q[1], q[2]);
+  if (q[3] === 0 && !keepHue) q.splice(0, 3, p[0], p[1], p[2]);
   const u = oklab(p), v = oklab(q);
   const rgb = fromOklab(u.map((x, i) => x + (v[i] - x) * t));
   const alpha = p[3] + (q[3] - p[3]) * Math.min(1, Math.max(0, t));
   return `#${rgb.map(hex).join('')}${alpha < 0.999 ? hex(alpha) : ''}`;
+}
+
+/** In a gradient, "none" is the colour beside it faded out. Settled before mixing, or its hue would jump on the first frame. */
+function settleStops(parts) {
+  const seen = parts.map(parseColor), at = (i) => (seen[i]?.[3] ? seen[i] : undefined);
+  return parts.map((c, i) => {
+    if (!seen[i] || seen[i][3] || seen[i][0] || seen[i][1] || seen[i][2]) return c;
+    for (let d = 1; d < parts.length; d++) { const near = at(i - d) ?? at(i + d); if (near) return toHex([...near.slice(0, 3), 0]); }
+    return c;
+  });
 }
 
 /** Mix paints: plain colours, or gradients such as "lin 90 #f00 #00f" with matching shapes. */
@@ -88,7 +98,8 @@ export function mixPaint(a, b, t) {
   const p = paintParts(a), q = paintParts(b);
   if (p.length === 1 && q.length === 1) return mixColor(p[0], q[0], t);
   if (p.length !== q.length || p[0] !== q[0]) return t < 0.5 ? a : b;
-  return p.map((x, i) => (i === 0 ? x : /^-?[\d.]+$/.test(x) ? Number(x) + (Number(q[i]) - x) * t : mixColor(x, q[i], t))).join(' ');
+  const from = settleStops(p), to = settleStops(q);
+  return from.map((x, i) => (i === 0 ? x : /^-?[\d.]+$/.test(x) ? Number(x) + (Number(to[i]) - x) * t : mixColor(x, to[i], t, true))).join(' ');
 }
 
 const PAINT = new Set(['fill', 'stroke', 'bg']), LISTS = new Set(['glow', 'shadow', 'dash']);
