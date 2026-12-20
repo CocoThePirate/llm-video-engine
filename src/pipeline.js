@@ -1,7 +1,7 @@
 // Pipeline: scene -> frames -> mp4. Frames are streamed to ffmpeg, so vector mode writes no PNGs.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat, statfs, writeFile, rename } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -131,6 +131,20 @@ export async function renderStills(spec, times, dir, { scale = 1 } = {}) {
   return files;
 }
 
+const refuseFolder = (path) => { if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`output ${path} is a folder`); };
+
+/** Move a finished video into place. Windows cannot replace a file that a player has open, so it then gets a free name beside it. */
+async function moveInto(tmp, out, notes) {
+  try { await rename(tmp, out); return out; } catch (err) {
+    if (!['EPERM', 'EBUSY', 'EACCES'].includes(err.code) || !existsSync(out)) throw err;
+    let n = 2; while (existsSync(out.replace(/\.mp4$/i, `-${n}.mp4`))) n++;
+    const other = out.replace(/\.mp4$/i, `-${n}.mp4`);
+    await rename(tmp, other);
+    notes.push(`${out} could not be replaced, probably because it is open in another program; saved as ${other} instead`);
+    return other;
+  }
+}
+
 /** Render a few moments into one small JPEG contact sheet (at most 720px wide). */
 export async function previewSheet(spec, { times, output } = {}) {
   const scene = compileScene(spec);
@@ -138,6 +152,7 @@ export async function previewSheet(spec, { times, output } = {}) {
   const at = times ?? Array.from({ length: 6 }, (_, i) => Number(((scene.dur * (i + 0.5)) / 6).toFixed(2)));
   const cols = at.length > 1 ? 2 : 1, scale = Math.min(1, 720 / cols / scene.W);
   const out = resolve(output || join(ROOT, 'output', `preview.jpg`));
+  refuseFolder(out);
   await mkdir(dirname(out), { recursive: true });
   await run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${Math.round(scene.W * scale)}x${Math.round(scene.H * scale)}`, '-i', '-', '-vf', `tile=${cols}x${Math.ceil(at.length / cols)}:padding=4:color=gray`, '-frames:v', '1', '-q:v', '6', '-update', '1', out], {
     timeout: 60_000,
@@ -186,6 +201,7 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
   if (!['vector', 'hybrid', 'rife'].includes(mode)) throw new Error(`unknown mode "${mode}"; use vector, hybrid or rife`);
   const out = resolve(output || join(ROOT, 'output', `video-${Date.now()}.mp4`));
   if (!out.toLowerCase().endsWith('.mp4')) throw new Error('output must end in .mp4');
+  refuseFolder(out);
   await mkdir(dirname(out), { recursive: true });
   await cleanStale(dirname(out));
   await checkDisk(dirname(out));
@@ -197,7 +213,7 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
     audioArgs.input = ['-i', synth ? wav : scene.audio];
     audioArgs.output = ['-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '192k', '-af', 'apad'];
   }
-  let rendered = scene.frames, used = mode;
+  let rendered = scene.frames, used = mode, path = out;
   try {
     if (synth) await writeWav(wav, scene.audio, scene.dur);
     if (mode !== 'vector') {
@@ -216,14 +232,14 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
         feed: (write) => rasterize(spec, times, write, { workers }),
       });
     }
-    await rename(tmp, out);
+    path = await moveInto(tmp, out, notes);
   } finally {
     await rm(tmp, { force: true });
     await rm(wav, { force: true });
   }
   const seconds = (performance.now() - started) / 1000;
   return {
-    path: out, mode: used, size: `${scene.W}x${scene.H}`, fps: scene.fps, duration: scene.dur, frames: scene.frames, rendered,
-    seconds: Number(seconds.toFixed(2)), realtime: Number((scene.dur / seconds).toFixed(2)), bytes: (await stat(out)).size, ...(notes.length && { notes }),
+    path, mode: used, size: `${scene.W}x${scene.H}`, fps: scene.fps, duration: scene.dur, frames: scene.frames, rendered,
+    seconds: Number(seconds.toFixed(2)), realtime: Number((scene.dur / seconds).toFixed(2)), bytes: (await stat(path)).size, ...(notes.length && { notes }),
   };
 }
