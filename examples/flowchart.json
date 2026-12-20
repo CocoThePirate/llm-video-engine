@@ -1,0 +1,7 @@
+{"dur":7,"bg":"lin 90 #f5f7fa #dde4ee","el":[
+{"t":"text","text":"From order to doorstep","size":56,"weight":700,"fill":"#1e293b","x":640,"y":130,"in":"fade 0 0.5"},
+{"t":"text","size":34,"x":205,"y":320,"box":"26 14 #2563eb","in":"pop 0.4 0.4","rep":{"x":290,"at":0.8,"vals":{"text":["Order","Payment","Packing","Delivery"]}}},
+{"t":"line","pts":[[0,0],[90,0]],"x":305,"y":320,"stroke":"#334155","sw":5,"arrow":22,"in":"draw 0.8 0.4","rep":{"n":3,"x":290,"at":0.8}},
+{"t":"path","d":"M1075 375C1075 590 205 590 205 380","stroke":"#e11d48","sw":6,"dash":"16 12","arrow":30,"in":"draw 3.8 1.6"},
+{"t":"text","text":"Returns are free","size":34,"fill":"#e11d48","x":640,"y":600,"in":"fade 4.6"}],
+"audio":{"music":"calm","sfx":{"0.4":"pop","1.2":"pop","2":"pop","2.8":"pop","3.8":"whoosh"}}}
