@@ -73,7 +73,7 @@ export async function cleanStale(outDir, workDir = join(ROOT, 'interpolated')) {
     if (!existsSync(dir)) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const pid = pattern.exec(entry.name)?.[1];
-      if (pid && (folders ? entry.isDirectory() : entry.isFile()) && ended(pid)) await rm(join(dir, entry.name), { recursive: folders, force: true });
+      if (pid && (folders ? entry.isDirectory() : entry.isFile()) && ended(pid)) await rm(join(dir, entry.name), { recursive: folders, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }
 }

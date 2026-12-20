@@ -1,5 +1,6 @@
 // Scene compiler: validates the compact JSON spec and turns any time t into an SVG string.
-import { makeTrack, parseColor, EASES } from './tween.js';
+import { makeTrack, paintParts, parseColor, EASES } from './tween.js';
+import { NAMED } from './colors.js';
 import { parsePath, pathLength, pointAt, toD } from './path.js';
 import { esc, fontAttrs, FONTS, joinedScript, layoutPieces, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
@@ -56,10 +57,10 @@ function nearest(word, options) {
   return best && best[0] <= 2 ? ` (did you mean "${best[1]}"?)` : '';
 }
 
-const isColor = (c) => parseColor(c) !== null || /^[a-z]+$/i.test(c) || /^hsla?\([^)]+\)$/i.test(c);
+const isColor = (c) => parseColor(c) !== null;
+// The renderer draws names it does not know as black, so it only ever sees hex.
+const ink = (c) => { const name = String(c).trim().toLowerCase(); return esc(name !== 'none' && Object.hasOwn(NAMED, name) ? NAMED[name] : c); };
 const numbers = (v, min) => Array.isArray(v) && v.length >= min && v.every(Number.isFinite);
-/** Split a paint into parts without breaking "rgba(0, 0, 0, 0.5)" at its spaces. */
-const paintParts = (v) => String(v).trim().replace(/\([^)]*\)/g, (m) => m.replace(/\s+/g, '')).split(/\s+/);
 
 /** Why a value will not work for a property, or undefined when it is fine. */
 function badValue(p, v) {
@@ -68,7 +69,8 @@ function badValue(p, v) {
     if (kind === 'lin' && rest.length >= 3 && Number.isFinite(Number(rest[0])) && rest.slice(1).every(isColor)) return undefined;
     if (kind === 'rad' && rest.length >= 2 && rest.every(isColor)) return undefined;
     if (!rest.length && kind !== 'lin' && kind !== 'rad' && isColor(kind)) return undefined;
-    return 'must be a colour such as "#f80", "lin 90 #f80 #08f" or "rad #fff #08f"';
+    const wrong = [kind, ...rest].find((c) => /^[a-z]{3,}$/i.test(c) && !['lin', 'rad'].includes(c) && !isColor(c));
+    return `must be a colour such as "#f80", "lin 90 #f80 #08f" or "rad #fff #08f"${wrong ? nearest(wrong.toLowerCase(), Object.keys(NAMED)) : ''}`;
   }
   if (p === 'pts') return Array.isArray(v) && v.length >= 2 && v.every((q) => numbers(q, 2) && q.every((c) => Math.abs(c) <= FAR)) ? undefined : `must be at least two [x,y] points, each within ${FAR} of 0`;
   if (p === 'show') return numbers(v, 1) ? undefined : 'must be [from, to] in seconds';
@@ -108,14 +110,14 @@ function buildTracks(base, k, where, problems, allowed) {
       if (NUMERIC.has(p) && badNumber(p, v)) { problems.push(`${where}.k["${raw}"].${p} ${badNumber(p, v)}`); continue; }
       const why = badValue(p, v);
       if (why) { problems.push(`${where}.k["${raw}"].${p} ${why}`); continue; }
-      (lists[p] ||= []).push({ t, v, e: Object.hasOwn(EASES, e ?? '') ? e : undefined });
+      (lists[p] ||= []).push({ t, v: p === 'text' ? String(v) : v, e: Object.hasOwn(EASES, e ?? '') ? e : undefined });
     }
   }
   for (const [p, list] of Object.entries(lists)) {
     // A static value the author wrote is an implicit key at 0, so {x:100, k:{1:{x:500}}} moves
     // from 100 to 500. Without one, the first key's value holds from the start: an element keyed
     // {"3":{"o":0},"3.4":{"o":1}} must stay hidden until 3s, not fade out from the default of 1.
-    if (list[0].t > 0 && base[p] !== undefined) list.unshift({ t: 0, v: base[p] });
+    if (list[0].t > 0 && base[p] !== undefined) list.unshift({ t: 0, v: p === 'text' ? String(base[p]) : base[p] });
     tracks[p] = makeTrack(p, list);
   }
   return tracks;
@@ -150,7 +152,7 @@ function compileElement(spec, where, ctx) {
     // Shapes land on their underside; groups and paths land on their own origin.
     if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
     // Planning reads the element's values, so it has to wait until they are known to be valid.
-    if (fall && problems.length === before) { const p = propsAt(node, 0); node.fall = planFall(fall, p.y + halfHeight(type, p)); }
+    if (fall && problems.length === before) { const p = propsAt(node, 0); node.fall = planFall(fall, p.y + underside(type, p)); }
   }
   if (spec.split !== undefined && !['char', 'word'].includes(spec.split)) problems.push(`${name}.split must be "char" or "word"`);
   const unit = spec.split ?? (node.enter?.name === 'type' ? 'char' : undefined);
@@ -160,10 +162,16 @@ function compileElement(spec, where, ctx) {
     // Typing spreads the characters over the preset's duration; other presets overlap.
     node.stagger = spec.stagger ?? (node.enter?.name === 'type' ? node.enter.length / Math.max(1, node.pieces.length) : unit === 'char' ? 0.03 : 0.1);
   }
-  if ([node.enter, node.exit].some((q) => q?.name === 'draw') && type !== 'line' && (['text', 'group', 'use'].includes(type) || (spec.stroke === undefined && !tracks.stroke))) {
+  if ([node.enter, node.exit].some((q) => q?.name === 'draw') && type !== 'line' && (['text', 'group', 'use'].includes(type) || (spec.stroke === undefined && !tracks.stroke && !(ctx.stroked && spec.fill === undefined)))) {
     ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} uses "draw", which only works on lines and on shapes with a stroke`);
   }
+  if ((spec.depth !== undefined || tracks.depth) && (where.includes('.el[') || where.startsWith('defs.'))) {
+    ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} has "depth", which only works on top-level elements; set it on the outermost group`);
+  }
+  const outer = ctx.stroked;
+  ctx.stroked ||= type === 'group' && (spec.stroke !== undefined || !!tracks.stroke);
   if (type === 'group') node.children = compileList(spec.el, `${name}.el`, ctx);
+  ctx.stroked = outer;
   if (type === 'use') {
     if (!Object.hasOwn(ctx.defs, spec.ref ?? '')) problems.push(`${name}: no def named "${spec.ref}"`);
     else node.children = ctx.resolveDef(spec.ref, name);
@@ -217,6 +225,7 @@ function repeatWithValues(s, where, ctx) {
     const spec = { ...base, ...Object.fromEntries(own.map(([p, v]) => [p, v[i]])) };
     return compileElement(slots.length ? fillIn(spec, Object.fromEntries(slots.map(([p, v]) => [p, v[i]])), used) : spec, where, ctx);
   });
+  for (const [p, v] of slots) if (v.some((x) => x === null || typeof x === 'boolean' || (typeof x === 'object' && !Array.isArray(x)))) ctx.problems.push(`${where}.rep.vals.${p} must list text, numbers or point lists`);
   for (const [p] of slots) if (!used.has(p)) ctx.problems.push(`${where}.rep.vals: nothing in the element uses "${p}"; placeholders are a $ and a word, e.g. "text":"$day"`);
   if (nodes.some((node) => !node)) return [];
   for (const node of nodes) node.copy = true;
@@ -286,19 +295,19 @@ export function compileScene(input) {
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack, target };
-  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, get warnings() { return [...new Set(ctx.notes), ...audit(scene)]; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, get warnings() { const all = [...new Set(ctx.notes), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 // "{n}" shows the animated number n; "{n:1}" keeps one decimal.
 const COUNTER = /\{n(?::(\d))?\}/;
 function formatText(p) {
-  return String(p.text).replace(new RegExp(COUNTER, 'g'), (_, digits = 0) => (p.n ?? 0).toLocaleString('en-US', { minimumFractionDigits: Number(digits), maximumFractionDigits: Number(digits) }));
+  return String(p.text).replace(new RegExp(COUNTER, 'g'), (_, digits = 0) => (p.n ?? 0).toLocaleString('en-US', { minimumFractionDigits: Number(digits), maximumFractionDigits: Number(digits) }).replace(/^-(?=[0.]+$)/, ''));
 }
 
 /** The chain of nested nodes from the top level down to the element with this id. */
 function findPath(nodes, id) {
   for (const n of nodes) {
-    if (n.spec.id === id) return [n];
+    if (n.spec.id === id && !n.rep) return [n]; // rep's wrapper borrows the id; the element itself is inside
     const rest = n.children && findPath(n.children, id);
     if (rest) return [n, ...rest];
   }
@@ -320,26 +329,34 @@ function cameraAt(scene, t) {
   const c = propsAt(scene.cam, t);
   if (scene.target) {
     let m = [1, 0, 0, 1, 0, 0], lt = t, lead = 0;
-    for (const n of scene.target) { lt = localTime(n.spec, lt, lead); lead = leadFor(n, lead); const p = propsAt(n, lt); m = mul(m, place(p.x, p.y, p.rot, p.skew, p.s * p.sx, p.s * p.sy, p.px, p.py)); }
-    c.x += (m[4] - c.x) * c.f; c.y += (m[5] - c.y) * c.f;
+    for (const n of scene.target) { lt = localTime(n.spec, lt, lead); const p = propsAt(n, lt, lead); lead = leadFor(n, lead); m = mul(m, place(p.x + p.px, p.y + p.py, p.rot, p.skew, p.s * p.sx, p.s * p.sy, p.px, p.py)); }
+    // Distant layers move less than the camera, so it has to travel further to centre them.
+    const depth = Math.max(0.05, scene.target[0].spec.depth ?? 1), { W, H } = scene;
+    c.x += (W / 2 + (m[4] - W / 2) / depth - c.x) * c.f; c.y += (H / 2 + (m[5] - H / 2) / depth - c.y) * c.f;
   }
   return c;
 }
 
-/** Distance from an element's origin down to its underside, at its current size and scale. */
-const halfHeight = (type, p) => (type === 'circle' ? p.r ?? 0 : type === 'rect' || type === 'ellipse' ? (p.h ?? 0) / 2 : 0) * Math.abs(p.s * p.sy);
+/** Distance from an element's origin down to its underside, at its current size, scale and pivot. */
+function underside(type, p) {
+  const half = type === 'circle' ? p.r ?? 0 : type === 'rect' || type === 'ellipse' ? (p.h ?? 0) / 2
+    : type === 'text' ? ((wrapText(p.text, p).length - 1) * 1.15 / 2 + 0.35) * p.size : 0;
+  return p.py + (half - p.py) * Math.abs(p.s * p.sy);
+}
 
-function propsAt(node, t) {
+/** `lead` is how much of the time before 0 came from rep's stagger; anything earlier is before the element's start. */
+function propsAt(node, t, lead = 0) {
+  const run = Math.max(t, -lead);
   const p = { ...DEFAULTS, ...node.spec };
   for (const name in p) if (p[name] === undefined) p[name] = DEFAULTS[name];
   for (const name in node.tracks) p[name] = node.tracks[name](t);
   for (const [name, [amp, period, phase = 0, from = -Infinity, to = Infinity]] of node.osc) {
     // Fade in and out of the window over a quarter second, so a walk cycle settles instead of snapping.
-    const gate = Math.min(1, Math.max(0, (t - from) / 0.25), Math.max(0, (to - t) / 0.25));
-    if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * t) / period + phase * 2 * Math.PI);
+    const gate = Math.min(1, Math.max(0, (run - from) / 0.25), Math.max(0, (to - run) / 0.25));
+    if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * run) / period + phase * 2 * Math.PI);
   }
-  if (p.base !== undefined) p.y = p.base - p.h / 2;
-  if (p.spin) p.rot += p.spin * t;
+  if (p.base !== undefined) p.y = p.base - underside('rect', p);
+  if (p.spin) p.rot += p.spin * run;
   if (p.along) {
     const q = pointAt(p.along, p.p ?? 0);
     p.x += q.x; p.y += q.y;
@@ -349,7 +366,7 @@ function propsAt(node, t) {
   if (node.fall) {
     const f = node.fall(t);
     p.sx *= f.sx; p.sy *= f.sy;
-    p.y = f.bottom - halfHeight(node.type, p);
+    p.y = f.bottom - underside(node.type, p);
   }
   return p;
 }
@@ -371,7 +388,7 @@ class Defs {
 /** With a box, gradients use real coordinates: relative ones vanish on a flat horizontal line. */
 function paint(value, defs, box) {
   const parts = paintParts(value);
-  if (parts.length === 1) return esc(value);
+  if (parts.length === 1) return ink(value);
   const kind = parts.shift();
   const cx = box && (box[0] + box[2]) / 2, cy = box && (box[1] + box[3]) / 2, w = box ? box[2] - box[0] : 1, h = box ? box[3] - box[1] : 1;
   const units = box ? ' gradientUnits="userSpaceOnUse"' : '';
@@ -382,7 +399,7 @@ function paint(value, defs, box) {
     head = `<linearGradient id="ID"${units} x1="${num(mx - dx * w)}" y1="${num(my - dy * h)}" x2="${num(mx + dx * w)}" y2="${num(my + dy * h)}">`;
     tail = '</linearGradient>';
   }
-  return defs.add(head + parts.map((c, i) => `<stop offset="${num(i / Math.max(1, parts.length - 1))}" stop-color="${esc(c)}"/>`).join('') + tail);
+  return defs.add(head + parts.map((c, i) => `<stop offset="${num(i / Math.max(1, parts.length - 1))}" stop-color="${ink(c)}"/>`).join('') + tail);
 }
 
 /** How far an element's effects reach beyond its own outline. */
@@ -399,13 +416,13 @@ function effects(p, defs, box) {
   if (p.glow) {
     const [size, color] = paintParts(p.glow);
     body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(size) || 0))}" result="g0"/>`;
-    if (color) body += `<feFlood flood-color="${esc(color)}"/><feComposite in2="g0" operator="in" result="g0"/>`;
+    if (color) body += `<feFlood flood-color="${ink(color)}"/><feComposite in2="g0" operator="in" result="g0"/>`;
     body += `<feMerge result="g"><feMergeNode in="g0"/><feMergeNode in="g0"/><feMergeNode in="${input}"/></feMerge>`;
     input = 'g';
   }
   if (p.shadow) {
     const [dx, dy, sd, color = '#0008'] = paintParts(p.shadow), v = (n) => num(parseFloat(n) || 0);
-    body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(sd) || 0))}"/><feOffset dx="${v(dx)}" dy="${v(dy)}" result="s0"/><feFlood flood-color="${esc(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
+    body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(sd) || 0))}"/><feOffset dx="${v(dx)}" dy="${v(dy)}" result="s0"/><feFlood flood-color="${ink(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
   }
   if (!body) return '';
   return ` filter="${defs.add(`<filter id="ID" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${num(box[0])}" y="${num(box[1])}" width="${num(box[2] - box[0])}" height="${num(box[3] - box[1])}">${body}</filter>`)}"`;
@@ -428,11 +445,12 @@ function mapBox(b, m) {
 // resvg panics, taking the whole process down, when a filtered element is several canvas widths
 // off screen (just outside is fine). Dropping everything with less than about a pixel inside the
 // frame avoids that and saves time. Something thin but wholly inside is kept: previews are small.
+const zoomOf = (m) => Math.max(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3]));
 const TOO_BIG = 1e7; // pixels; scales multiply through groups, so the limits on single values are not enough
-function onScreen(box, m, canvas) {
+function onScreen(box, m, canvas, pad = 0) {
   const b = mapBox(box, m);
   if (!(b[2] - b[0] < TOO_BIG && b[3] - b[1] < TOO_BIG)) return false;
-  const shows = (lo, hi, size) => Math.min(hi, size) - Math.max(lo, 0) > 1.01 || (lo >= 0 && hi <= size);
+  const shows = (lo, hi, size) => Math.min(hi, size + pad) - Math.max(lo, -pad) > 1.01 || (lo >= -pad && hi <= size + pad);
   return shows(b[0], b[2], canvas[0]) && shows(b[1], b[3], canvas[1]);
 }
 
@@ -441,11 +459,11 @@ function onScreen(box, m, canvas) {
  * the whole region, so a blurred shape under a strong zoom could otherwise ask for hundreds of gigabytes.
  * Half a frame of margin is kept at most: only blurs wider than that could show a difference.
  */
-function filterBox(box, m, canvas, reach) {
+function filterBox(box, m, canvas, reach, pad) {
   const b = mapBox(box, m), det = m[0] * m[3] - m[1] * m[2];
   if ((b[2] - b[0] <= canvas[0] * 2 && b[3] - b[1] <= canvas[1] * 2) || Math.abs(det) < 1e-9) return box;
   const back = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
-  const margin = Math.min(reach * Math.max(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3])) + 2, Math.max(...canvas) / 2);
+  const margin = Math.min(reach * zoomOf(m) + 2, Math.max(...canvas) / 2) + pad;
   const v = mapBox(grow([0, 0, canvas[0], canvas[1]], margin), back);
   return [Math.max(box[0], v[0]), Math.max(box[1], v[1]), Math.min(box[2], v[2]), Math.min(box[3], v[3])];
 }
@@ -548,7 +566,7 @@ function shape(type, p, defs) {
 }
 
 /** Text split into characters or words, each entering and leaving on its own beat. */
-function renderPieces(node, p, t, defs, m, canvas) {
+function renderPieces(node, p, t, defs, m, canvas, pad) {
   const grow1 = p.size / node.size0, attrs = `${fontAttrs(p)} font-size="${num(p.size)}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}${style(p, defs)}`;
   return node.pieces.map((piece, i) => {
     const q = { x: 0, y: 0, s: 1, sy: 1, rot: 0, o: 1, blur: 0, trim: 1 };
@@ -557,9 +575,9 @@ function renderPieces(node, p, t, defs, m, canvas) {
     const still = !q.x && !q.y && q.s === 1 && q.sy === 1 && !q.rot;
     const box = grow([x, y - p.size, x + piece.w * grow1, y + p.size * 0.4], p.size * 0.3 + effectReach(q));
     const full = mul(m, place(cx + q.x, cy + q.y, q.rot, 0, q.s, q.s * q.sy, cx, cy));
-    if (!onScreen(box, full, canvas)) return '';
+    if (!onScreen(box, full, canvas, pad)) return '';
     const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)} ${num(q.s * q.sy)})translate(${num(-cx)} ${num(-cy)})"`;
-    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q)))}${attrs}>${esc(piece.text)}</text>`;
+    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q), pad))}${attrs}>${esc(piece.text)}</text>`;
   }).join('');
 }
 
@@ -567,6 +585,25 @@ function renderPieces(node, p, t, defs, m, canvas) {
  * Report mistakes a language model cannot see: text that is cut off or overlaps other text, and
  * elements that never show. Works on real screen positions, so groups and cameras are included.
  */
+/** Moments when something is most likely to show: inside `show`, after entering, before leaving, at keys. */
+function ownMoments(scene) {
+  const { dur } = scene, found = new Set();
+  const walk = (nodes, base) => {
+    for (const n of nodes) {
+      if (found.size > 3000) return;
+      const { show, at = 0 } = n.spec, start = base + at, add = (t) => { if (t >= 0 && t < dur) found.add(Math.round(t * 100) / 100); };
+      if (show) add(base + (show[0] + Math.min(show[1] ?? dur, dur)) / 2);
+      if (n.enter) add(start + n.enter.start + n.enter.length);
+      if (n.exit) add(start + n.exit.start - 0.02);
+      for (const t of Object.keys(n.spec.k ?? {})) add(start + Number(t));
+      if (n.children) walk(n.children, start);
+    }
+  };
+  walk(scene.nodes, 0);
+  const all = [...found].sort((a, b) => a - b), step = Math.max(1, all.length / 120);
+  return Array.from({ length: Math.min(all.length, 120) }, (_, i) => all[Math.floor(i * step)]);
+}
+
 function audit(scene) {
   const { W, H, dur } = scene, samples = 60, clipped = new Map(), overlaps = new Map(), seen = new Set();
   const name = (x) => `"${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}"`;
@@ -593,41 +630,56 @@ function audit(scene) {
       }
     }
   }
+  for (const t of ownMoments(scene)) { const canvas = [W, H]; canvas.seen = seen; renderSvg(scene, t, 1, canvas); }
   const out = [];
   for (const { seen: n, cut, worst, x } of clipped.values()) if (cut >= n / 2) out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
   for (const [pair, o] of overlaps) if ((o.count * dur) / samples > 0.3) out.push(`texts ${pair} overlap from about ${o.from.toFixed(1)}s`);
-  // Copies made by rep share one original, which counts as shown when any copy is.
-  const missing = new Map();
-  for (const n of scene.nodes) missing.set(n.where, (missing.get(n.where) ?? true) && !seen.has(n));
-  for (const n of scene.nodes) if (missing.get(n.where)) { missing.delete(n.where); out.push(`${n.spec.id ? `"${n.spec.id}"` : n.where} never appears; check its position, opacity and times`); }
+  // Copies made by rep or use share one original, which counts as shown when any copy is. Children
+  // are only listed when their parent shows, because otherwise the parent is the thing to fix.
+  const shown = new Map(), visited = new Set();
+  const collect = (nodes, parent) => {
+    for (const n of nodes) {
+      if (visited.has(n)) continue;
+      visited.add(n);
+      const s = shown.get(n.where) ?? { seen: false, id: n.spec.id, parent };
+      s.seen ||= seen.has(n); shown.set(n.where, s);
+      if (n.children) collect(n.children, n.rep ? parent : n.where);
+    }
+  };
+  collect(scene.nodes);
+  for (const [where, s] of shown) if (!s.seen && (s.parent === undefined || shown.get(s.parent).seen)) out.push(`${s.id ? `"${s.id}"` : where} never appears; check its position, opacity and times`);
   return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more`] : out;
 }
 
 /** Returns { svg, box } with the box in the parent's coordinates, or null when nothing shows. */
-function renderNode(node, t, defs, parent, canvas, camera, ink = {}, lead = 0) {
+function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 0, pad = 0) {
   const { spec } = node;
   if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return null;
   if (spec.loop > 0 && spec.at > 0 && t - spec.at + lead < -1e-9) return null; // "rain from 4s" must not hang in the air before that
   const lt = localTime(spec, t, lead);
-  const p = propsAt(node, lt);
+  const p = propsAt(node, lt, lead);
   if (!node.pieces && !applyPresets(p, node.enter, node.exit, lt)) return null;
   const sx = p.s * p.sx, sy = p.s * p.sy;
   if (p.o <= 0.001 || Math.abs(sx) < 1e-4 || Math.abs(sy) < 1e-4) return null;
-  const cam = camera?.(p.depth), own = place(p.x, p.y, p.rot, p.skew, sx, sy, p.px, p.py);
+  const cam = camera?.(p.depth), own = place(p.x + p.px, p.y + p.py, p.rot, p.skew, sx, sy, p.px, p.py);
   const local = cam ? mul(cam.m, own) : own, full = mul(parent, local);
   let inner, box;
   if (node.children) {
     inner = '';
-    const alpha = canvas.alpha, inside = leadFor(node, lead), passed = { fill: p.fill ?? ink.fill, stroke: p.stroke ?? ink.stroke };
+    const alpha = canvas.alpha, inside = leadFor(node, lead), passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke };
+    // A child just outside the frame still matters when this group's glow, blur or shadow reaches in.
+    const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
     if (canvas.texts) canvas.alpha *= p.o;
-    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, undefined, passed, inside); if (r) { inner += r.svg; box = union(box, r.box); } }
+    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, undefined, passed, inside, reach); if (r) { inner += r.svg; box = union(box, r.box); } }
     canvas.alpha = alpha;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
     if (p.fill === undefined && p.stroke === undefined) {
-      if (node.type !== 'line') p.fill = ink.fill;
-      p.stroke = ink.stroke;
+      if (node.type !== 'line') p.fill = colours.fill;
+      p.stroke = colours.stroke;
     }
+    // A single straight line has no inside, so a fill can only have meant its colour.
+    if (node.type === 'line' && p.stroke === undefined && p.fill !== undefined && p.pts.length === 2) { p.stroke = p.fill; p.fill = undefined; }
     box = outline(node.type, p);
     if (node.type === 'text' && canvas.texts) {
       const q = { ...DEFAULTS };
@@ -636,19 +688,19 @@ function renderNode(node, t, defs, parent, canvas, camera, ink = {}, lead = 0) {
       if (lines && showing) canvas.texts.push({ node, id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
     }
     if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
-    if (!onScreen(grow(box, effectReach(p)), full, canvas)) return null;
-    inner = node.pieces ? renderPieces(node, p, lt, defs, full, canvas) : shape(node.type, p, defs);
+    if (!onScreen(grow(box, effectReach(p)), full, canvas, pad)) return null;
+    inner = node.pieces ? renderPieces(node, p, lt, defs, full, canvas, pad) : shape(node.type, p, defs);
   }
   if (!inner) return null;
   box = grow(box, effectReach(p));
-  if (!onScreen(box, full, canvas)) return null;
-  canvas.seen?.add(node);
-  let tf = `translate(${num(p.x)} ${num(p.y)})`;
+  if (!onScreen(box, full, canvas, pad)) return null;
+  if (canvas.seen && onScreen(box, full, canvas)) canvas.seen.add(node);
+  let tf = `translate(${num(p.x + p.px)} ${num(p.y + p.py)})`;
   if (p.rot) tf += `rotate(${num(p.rot)})`;
   if (p.skew) tf += `skewX(${num(p.skew)})`;
   if (sx !== 1 || sy !== 1) tf += `scale(${num(sx)} ${num(sy)})`;
   if (p.px || p.py) tf += `translate(${num(-p.px)} ${num(-p.py)})`;
-  return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, filterBox(box, full, canvas, effectReach(p)))}>${inner}</g>`, box: mapBox(box, local) };
+  return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, filterBox(box, full, canvas, effectReach(p), pad))}>${inner}</g>`, box: mapBox(box, local) };
 }
 
 function renderSvg(scene, t, scale = 1, canvas = [scene.W * scale, scene.H * scale]) {

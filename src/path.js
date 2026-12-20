@@ -41,6 +41,7 @@ function ellipse(rx, ry) {
 }
 
 // Shorthands cost a handful of tokens where path data costs dozens.
+const TAKES = { circle: [1, 1], ellipse: [2, 2], rect: [1, 2], ngon: [2, 2], star: [2, 3], heart: [1, 1] };
 const SHAPES = {
   circle: (r) => ellipse(r, r),
   ellipse: (w, h) => ellipse(w / 2, h / 2),
@@ -58,12 +59,14 @@ const cache = new Map();
 export function parsePath(d) {
   const hit = cache.get(d);
   if (hit) return hit;
-  const named = /^([a-z]{4,})\s+([-\d.,\s]+)$/.exec(d.trim());
+  const named = /^([a-z]{4,})((?:[\s,]+[-+\d.e]+)*)$/i.exec(d.trim());
   let out;
   if (named) {
     if (!Object.hasOwn(SHAPES, named[1])) throw new Error(`unknown shape "${named[1]}" (use ${SHAPE_NAMES.join(', ')} or SVG path data)`);
-    const nums = named[2].trim().split(/[\s,]+/).map(Number);
+    const nums = named[2].split(/[\s,]+/).filter(Boolean).map(Number), [least, most] = TAKES[named[1]];
     if (nums.some((n) => !Number.isFinite(n))) throw new Error(`bad numbers in shape "${d}"`);
+    if (nums.length < least || nums.length > most) throw new Error(`"${named[1]}" needs ${least === most ? least : `${least} or ${most}`} number${most > 1 ? 's' : ''}, got "${d.slice(0, 40)}"`);
+    if (['ngon', 'star'].includes(named[1]) && !(Number.isInteger(nums[0]) && nums[0] >= 2 && nums[0] <= 500)) throw new Error(`"${named[1]}" needs a whole number of points from 2 to 500, got ${nums[0]}`);
     out = SHAPES[named[1]](...nums);
   } else out = parseSvgPath(d);
   if (cache.size > 2000) cache.clear();
@@ -72,22 +75,23 @@ export function parsePath(d) {
 }
 
 function parseSvgPath(d) {
-  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g) || [];
-  const subs = [];
+  const subs = [], LETTER = /[\s,]*([a-zA-Z])/y, NUMBER = /[\s,]*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)/y, FLAG = /[\s,]*([01])/y;
   let sub = null, x = 0, y = 0, cmd = null, i = 0, ctrl = null, prev = '';
+  const read = (pattern) => { pattern.lastIndex = i; const m = pattern.exec(d); if (m) i = pattern.lastIndex; return m?.[1]; };
   const push = (seg) => {
     if (!sub) { sub = { closed: false, start: [x, y], segs: [] }; subs.push(sub); }
     sub.segs.push(seg);
     x = seg[4]; y = seg[5];
   };
-  while (i < tokens.length) {
-    if (/[a-zA-Z]/.test(tokens[i])) cmd = tokens[i++];
-    else if (!cmd || /z/i.test(cmd)) throw new Error(`unexpected number in path "${d.slice(0, 40)}"`);
+  while (/[^\s,]/.test(d.slice(i))) {
+    const letter = read(LETTER);
+    if (letter) cmd = letter;
+    else if (!cmd || /z/i.test(cmd)) throw new Error(`unexpected "${d.slice(i).trim().slice(0, 12)}" in path "${d.slice(0, 40)}"`);
     const C = cmd.toUpperCase(), rel = cmd !== C, n = ARGS[C];
     if (n === undefined) throw new Error(`unknown path command "${cmd}" in "${d.slice(0, 40)}"`);
-    const a = tokens.slice(i, i + n).map(Number);
-    if (a.length < n || a.some((v) => !Number.isFinite(v))) throw new Error(`path command "${cmd}" needs ${n} numbers in "${d.slice(0, 40)}"`);
-    i += n;
+    // An arc's two flags may be written without spaces: "a1 1 0 01.5.5".
+    const a = Array.from({ length: n }, (_, j) => Number(read(C === 'A' && (j === 3 || j === 4) ? FLAG : NUMBER)));
+    if (a.some((v) => !Number.isFinite(v))) throw new Error(`path command "${cmd}" needs ${n} numbers in "${d.slice(0, 40)}"`);
     const ox = rel ? x : 0, oy = rel ? y : 0;
     if (C === 'M') {
       x = a[0] + ox; y = a[1] + oy;
@@ -219,7 +223,9 @@ const morphCache = new Map();
 const MORPH_POINTS = 180; // divisible by 3, 4, 5, 6, 9, 10 so regular shapes keep their corners
 
 function prepareMorph(a, b) {
-  const same = a.length === b.length && a.every((s, i) => s.closed === b[i].closed && s.segs.length === b[i].segs.length);
+  const same = a.length === b.length && a.every((s, i) => s.closed === b[i].closed && s.segs.length === b[i].segs.length
+    // Closed shapes drawn in opposite directions would turn inside out on the way.
+    && !(s.closed && area(flatten(s)) * area(flatten(b[i])) < 0));
   if (same) return { pairs: a.map((s, i) => [s, b[i]]) };
   const pairs = [];
   for (let i = 0; i < Math.max(a.length, b.length); i++) {

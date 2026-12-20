@@ -30,6 +30,7 @@ const EXTRA = [
   [/[\u0900-\u0dff]/, ['Nirmala.ttc', 'Nirmala.ttf']],
   [/[\u0370-\u08ff\u10a0-\u10ff\ufb13-\ufefc]/, ['segoeui.ttf', 'segoeuib.ttf']],
   [/[\u0e00-\u0eff\u1780-\u17ff]/, ['LeelawUI.ttf', 'LeelaUIb.ttf']],
+  [/[\u1e00-\u1eff\u20a0-\u20ab\u20ad-\u20cf]/, ['segoeui.ttf', 'segoeuib.ttf']],
 ];
 const choices = new Map();
 
@@ -86,14 +87,30 @@ export function textWidth(text, p) {
   return ((rightEdge(`${text}|`, attrs) - rightEdge('|', attrs)) * p.size) / 100 + [...text].length * p.ls;
 }
 
+// Japanese, Chinese, Thai, Lao and Khmer are written without spaces, so their words have to be found.
+const NO_SPACES = /[\u0e00-\u0eff\u1780-\u17ff\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/, OPENING = /[([{「『（〈《【“‘]$/;
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+/** The places a line may break, as [space before, word]. Punctuation stays with the word it belongs to. */
+function breakable(para) {
+  if (!NO_SPACES.test(para)) return para.split(' ').map((word, i) => [i ? ' ' : '', word]);
+  const out = [];
+  let gap = '', open = false;
+  for (const { segment, isWordLike } of segmenter.segment(para)) {
+    if (!segment.trim()) { gap += segment; continue; }
+    if (out.length && !gap && (open || (!isWordLike && !OPENING.test(segment)))) out.at(-1)[1] += segment; else out.push([gap, segment]);
+    gap = ''; open = OPENING.test(segment);
+  }
+  return out.length ? out : [['', para]];
+}
+
 /** Break text so no line is wider than p.wrap; a single long word is left whole. */
 export function wrapText(text, p) {
   if (!p.wrap) return String(text).split('\n');
   return String(text).split('\n').flatMap((para) => {
     const lines = [];
     let line = '';
-    for (const word of para.split(' ')) {
-      const next = line ? `${line} ${word}` : word;
+    for (const [gap, word] of breakable(para)) {
+      const next = line ? line + gap + word : word;
       if (line && textWidth(next, p) > p.wrap) { lines.push(line); line = word; } else line = next;
     }
     return [...lines, line];
@@ -111,7 +128,7 @@ export function layoutPieces(text, p, unit) {
     const total = textWidth(line, p), y = p.size * 0.35 - ((lines.length - 1) * lh) / 2 + row * lh;
     const x0 = { l: 0, r: -total }[p.anchor] ?? -total / 2;
     let prefix = '';
-    for (const part of unit === 'word' ? line.split(/(?<= )/) : Array.from(graphemes.segment(line), (g) => g.segment)) {
+    for (const part of unit === 'word' ? (NO_SPACES.test(line) ? breakable(line).map(([, word], i, all) => word + (all[i + 1]?.[0] ?? '')) : line.split(/(?<= )/)) : Array.from(graphemes.segment(line), (g) => g.segment)) {
       const x = textWidth(prefix, p);
       prefix += part;
       if (part.trim()) pieces.push({ text: part.trimEnd(), x: x0 + x, y, w: textWidth(part.trimEnd(), p) });

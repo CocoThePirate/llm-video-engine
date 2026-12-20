@@ -11,7 +11,7 @@ Use - as the file name to read the scene from standard input.`;
 try {
   const { values: v, positionals: [command, file] } = parseArgs({ allowPositionals: true, options: { output: { type: 'string', short: 'o' }, mode: { type: 'string' }, crf: { type: 'string' }, times: { type: 'string' } } });
   if (!['render', 'preview'].includes(command) || !file) { console.error(USAGE); process.exit(2); }
-  const scene = JSON.parse(readFileSync(file === '-' ? 0 : file, 'utf8'));
+  const scene = JSON.parse(readFileSync(file === '-' ? 0 : file, 'utf8').replace(/^\uFEFF/, ''));
   const result = command === 'render'
     ? await createVideo(scene, { output: v.output, mode: v.mode, crf: v.crf && Number(v.crf) })
     : await previewSheet(scene, { output: v.output, times: v.times?.split(',').map(Number) });

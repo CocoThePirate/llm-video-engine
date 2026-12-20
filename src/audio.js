@@ -18,6 +18,7 @@ export function checkAudio(audio, problems) {
   for (const k of Object.keys(rest)) problems.push(`audio: unknown property "${k}"; use music, vol, sfx`);
   if (music !== undefined && !Object.hasOwn(MUSIC, music)) problems.push(`audio.music must be one of ${Object.keys(MUSIC).join(', ')}`);
   if (!(vol >= 0 && vol <= 1)) problems.push('audio.vol must be 0 to 1');
+  if (typeof sfx !== 'object' || sfx === null || Array.isArray(sfx)) { problems.push('audio.sfx must map times to sounds, e.g. {"0.5":"pop"}'); return; }
   for (const [t, name] of Object.entries(sfx)) if (!(Number(t) >= 0) || ![name].flat().every((n) => SFX.includes(n))) problems.push(`audio.sfx["${t}"] must map a time to one of ${SFX.join(', ')}`);
 }
 

@@ -14,7 +14,10 @@ const FX = {
   spin: (p, u, dir) => { p.rot -= dir * 180 * (1 - out3(u)); p.s *= out3(u); },
   blur: (p, u) => { p.blur += 24 * (1 - u); p.o *= u; },
   // Stretch up from the base: what a bar in a chart needs.
-  grow: (p, u) => { const e = out3(u); p.y += ((p.h || 0) / 2) * p.s * p.sy * (1 - e); p.sy *= e; },
+  grow: (p, u) => {
+    const e = out3(u), down = p.h ? (p.h / 2 - p.py) * p.s * p.sy * (1 - e) : 0, a = (p.rot * Math.PI) / 180;
+    p.x -= Math.sin(a) * down; p.y += Math.cos(a) * down; p.sy *= e;
+  },
   draw: (p, u) => { p.trim *= io(u); },
   type: (p, u) => { if (u <= 0) p.o = 0; },
 };

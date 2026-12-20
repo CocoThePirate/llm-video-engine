@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // MCP server (stdio). Returns paths and metrics only, never image or video bytes.
 import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { ROOT, run } from './pipeline.js';
+import { cleanStale, ROOT, run } from './pipeline.js';
 
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const server = new McpServer({ name: 'llm-video-engine', version });
@@ -14,15 +14,19 @@ const server = new McpServer({ name: 'llm-video-engine', version });
 const scene = z.union([z.record(z.string(), z.any()), z.string()]).describe('Scene spec object. Call scene_guide once first if you have not seen the format.');
 const parse = (s) => {
   if (typeof s !== 'string') return s;
-  try { return JSON.parse(s); } catch (e) { throw new Error(`scene is not valid JSON: ${e.message}`); }
+  try { return JSON.parse(s.replace(/^\uFEFF/, '')); } catch (e) { throw new Error(`scene is not valid JSON: ${e.message}`); }
 };
 
 const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
 
+const tidy = (dir = join(ROOT, 'output')) => cleanStale(dir).catch(() => {});
+
 // Each job runs in its own process: a crash in native rendering code becomes an error reply
 // instead of taking the server down, and memory is returned after every render.
 async function job(op, scene, options, signal) {
-  const out = await run(process.execPath, [join(ROOT, 'src', 'job.js')], { timeout: 1_900_000, signal, feed: (write) => write(JSON.stringify({ op, scene, options })) });
+  const work = run(process.execPath, [join(ROOT, 'src', 'job.js')], { timeout: 1_900_000, signal, feed: (write) => write(JSON.stringify({ op, scene, options })) });
+  // A cancelled or crashed job cannot tidy up after itself, and its images can be large.
+  const out = await work.catch(async (err) => { await tidy(options.output && dirname(options.output)); throw err; });
   const { error, result } = JSON.parse(out);
   if (error) throw new Error(error);
   return result;
@@ -74,4 +78,5 @@ server.registerTool('preview_video', {
   inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments.') },
 }, tool(({ scene: s, times }, signal) => job('preview', parse(s), { times }, signal)));
 
+await tidy();
 await server.connect(new StdioServerTransport());

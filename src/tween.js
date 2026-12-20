@@ -1,5 +1,6 @@
 // Value interpolation: easing, colour mixing and keyframe tracks.
 import { morph } from './path.js';
+import { NAMED } from './colors.js';
 
 const backOut = (t, s = 1.70158) => 1 + (s + 1) * (t - 1) ** 3 + s * (t - 1) ** 2;
 const bounceOut = (t) => {
@@ -23,9 +24,10 @@ export const EASES = {
   hold: (t) => (t >= 1 ? 1 : 0),
 };
 
-const NAMED = { white: '#ffffff', black: '#000000', red: '#ff0000', green: '#008000', blue: '#0000ff', yellow: '#ffff00', orange: '#ffa500', purple: '#800080', pink: '#ffc0cb', gray: '#808080', grey: '#808080', cyan: '#00ffff', none: '#00000000', transparent: '#00000000' };
+/** Split a paint into parts without breaking "rgba(0, 0, 0, 0.5)" at its spaces. */
+export const paintParts = (v) => String(v).trim().replace(/\([^)]*\)/g, (m) => m.trim().replace(/\s*[,/]\s*|\s+/g, ',')).split(/\s+/);
 
-/** Parse to [r, g, b, a] in 0..1, or null when it is not a colour we can mix. */
+/** Parse to [r, g, b, a] in 0..1, or null when it is not a colour. */
 export function parseColor(c) {
   if (typeof c !== 'string') return null;
   const fn = /^rgba?\(([^)]+)\)$/i.exec(c);
@@ -33,7 +35,15 @@ export function parseColor(c) {
     const v = fn[1].split(/[\s,/]+/).filter(Boolean).map((x, i) => (x.endsWith('%') ? parseFloat(x) / 100 : parseFloat(x) / (i < 3 ? 255 : 1)));
     return v.length >= 3 && v.every(Number.isFinite) ? [v[0], v[1], v[2], v[3] ?? 1] : null;
   }
-  let h = Object.hasOwn(NAMED, c) ? NAMED[c] : c;
+  const hsl = /^hsla?\(([^)]+)\)$/i.exec(c);
+  if (hsl) {
+    const [h, s, l, a = 1] = hsl[1].split(/[\s,/]+/).filter(Boolean).map((x, i) => parseFloat(x) / (i === 1 || i === 2 || x.endsWith('%') ? 100 : 1));
+    if (![h, s, l, a].every(Number.isFinite)) return null;
+    const at = (n) => { const k = (((n + h / 30) % 12) + 12) % 12; return Math.min(1, Math.max(0, l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+    return [at(0), at(8), at(4), a];
+  }
+  const name = c.toLowerCase();
+  let h = Object.hasOwn(NAMED, name) ? NAMED[name] : c;
   if (!/^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(h)) return null;
   h = h.slice(1);
   if (h.length < 5) h = [...h].map((x) => x + x).join('');
@@ -72,18 +82,38 @@ export function mixColor(a, b, t) {
 
 /** Mix paints: plain colours, or gradients such as "lin 90 #f00 #00f" with matching shapes. */
 export function mixPaint(a, b, t) {
-  const p = String(a).trim().split(/\s+/), q = String(b).trim().split(/\s+/);
-  if (p.length === 1 && q.length === 1) return mixColor(a, b, t);
+  const p = paintParts(a), q = paintParts(b);
+  if (p.length === 1 && q.length === 1) return mixColor(p[0], q[0], t);
   if (p.length !== q.length || p[0] !== q[0]) return t < 0.5 ? a : b;
   return p.map((x, i) => (i === 0 ? x : /^-?[\d.]+$/.test(x) ? Number(x) + (Number(q[i]) - x) * t : mixColor(x, q[i], t))).join(' ');
 }
 
-const PAINT = new Set(['fill', 'stroke', 'bg']);
+const PAINT = new Set(['fill', 'stroke', 'bg']), LISTS = new Set(['glow', 'shadow', 'dash']);
+
+/** Mix number lists with an optional colour at the end: "4 6 10 #0008", "30 #fff" or "12 8". */
+function mixList(name, a, b, t) {
+  const split = (v) => (name === 'dash' ? String(v).trim().split(/[\s,]+/) : paintParts(v)), p = split(a), q = split(b);
+  const isNumber = (x) => x !== '' && Number.isFinite(Number(x));
+  // "0" to "30 #fff" should grow in the second colour, not switch to it at the end.
+  if (name !== 'dash') { if (p.length === q.length - 1) p.push(q.at(-1)); else if (q.length === p.length - 1) q.push(p.at(-1)); }
+  if (p.length !== q.length) return t < 1 ? a : b;
+  return p.map((x, i) => (isNumber(x) && isNumber(q[i]) ? Math.max(name === 'shadow' ? -Infinity : 0, Number(x) + (Number(q[i]) - x) * t) : mixColor(x, q[i], t))).join(' ');
+}
+
+/** Add points to two polylines until they pair up, keeping every corner of both. */
+function matchPoints(a, b) {
+  const along = (pts) => { const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return d.map((v, i) => (d.at(-1) ? v / d.at(-1) : i / (d.length - 1))); };
+  const da = along(a), db = along(b), stops = [...new Set([...da, ...db].map((v) => Math.round(v * 1e6) / 1e6))].sort((x, y) => x - y);
+  const at = (pts, d, u) => { let i = 1; while (i < d.length - 1 && d[i] < u - 1e-6) i++; const f = Math.min(1, Math.max(0, (u - d[i - 1]) / (d[i] - d[i - 1] || 1))); return [0, 1].map((k) => pts[i - 1][k] + (pts[i][k] - pts[i - 1][k]) * f); };
+  return [stops.map((u) => at(a, da, u)), stops.map((u) => at(b, db, u))];
+}
 
 function mixValue(name, a, b, t) {
   if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * t;
   if (name === 'd') return { subs: morph(a, b, Math.min(1, Math.max(0, t))) };
   if (PAINT.has(name)) return mixPaint(a, b, t);
+  if (LISTS.has(name)) return mixList(name, a, b, t);
+  if (name === 'pts' && a.length !== b.length) { if (t >= 1) return b; [a, b] = matchPoints(a, b); }
   if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) return a.map((v, i) => mixValue('', v, b[i], t));
   return t < 1 ? a : b;
 }

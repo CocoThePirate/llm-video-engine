@@ -188,6 +188,10 @@ test('cancelling a call stops its render, leaves nothing running and frees the s
     assert.match((await client.callTool({ name: 'scene_guide', arguments: {} }, undefined, { timeout: 5000 })).content[0].text, /"el"/); // not queued behind a render
     stop.abort();
     await assert.rejects(long);
+    // Its partial file goes too, without waiting for another render in the same folder.
+    const partial = () => readdirSync(dir).filter((f) => f.startsWith('.lve-'));
+    for (let i = 0; i < 50 && partial().length; i++) await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(partial(), []);
     const next = await client.callTool({ name: 'create_video', arguments: { scene, output: join(dir, 'next.mp4') } }, undefined, { timeout: 20_000 });
     assert.ok(!next.isError, next.content[0].text);
     const left = [...started].filter(([pid]) => alive(pid));
