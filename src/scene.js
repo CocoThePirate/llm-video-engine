@@ -169,7 +169,7 @@ function compileElement(spec, where, ctx) {
     const keys = Object.entries(spec.k).filter(([, c]) => c?.[p] !== undefined), [[time, only]] = keys, v = only[p];
     if (spec[p] !== undefined || keys.length > 1 || !(Number(time) > 0) || ctx.oneKey.has(`${where} ${p}`)) continue;
     // Keyed to 1 without a start, a line was meant to be drawn and a shape to fade in. Other usual values do no harm.
-    const hidden = v === 1 && (p === 'trim' || (p === 'o' && !node.enter));
+    const hidden = v === 1 && ((p === 'trim' && node.enter?.name !== 'draw') || (p === 'o' && !node.enter));
     if (v === DEFAULTS[p] && !hidden) continue;
     ctx.oneKey.add(`${where} ${p}`); // once for all copies
     const note = `${called} has "${p}" in one key only (${Number(time)}s) and no starting value, so it is ${typeof v === 'object' || String(v).length > 24 ? 'the same' : v} all the time; ${DEFAULTS[p] === undefined ? `set the "${p}" it starts with` : `set what it starts with, e.g. "${p}":${hidden ? 0 : DEFAULTS[p]}`}`;
@@ -227,13 +227,14 @@ function compileElement(spec, where, ctx) {
     const from = pointAt(String(spec.along), 0);
     if ((spec.x || spec.y) && Math.hypot(from.x - (spec.x ?? 0), from.y - (spec.y ?? 0)) < 3) ctx.notes.push(`${called}: "along" is added to x and y, so this path starts at twice its position; leave out x and y, or start the path at 0 0`);
   }
+  if (spec.at > 0 && node.enter?.start > 0 && spec.at + node.enter.start >= ctx.dur) node.late = num(spec.at + node.enter.start);
   if (spec.loop > 0) {
     const late = Math.max(0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite)), once = (note) => { if (!ctx.oneKey.has(`${where} loop`)) ctx.notes.push(note); ctx.oneKey.add(`${where} loop`); };
     if (node.enter?.start >= spec.loop) once(`${called} loops every ${spec.loop}s, but its "in" starts ${node.enter.start}s into each round, so it is never seen; "in" counts from "at", so start it at 0`);
-    else if (ready && spec.k && node.enter && node.enter.length >= 0.3 && !node.exit && !node.flight && !node.fall && !['type', 'draw'].includes(node.enter.name)) {
+    else if (ready && spec.k && spec.loop < ctx.dur - (spec.at ?? 0) - 0.1 && node.enter && node.enter.length >= 0.3 && !node.exit && !node.flight && !node.fall && !['type', 'draw'].includes(node.enter.name)) {
       // A beating heart with a fade in would fade in at every beat. Rain, which ends elsewhere than it starts, may.
       const [a, b] = [propsAt(node, 0), propsAt(node, spec.loop - 1e-6)];
-      if (Math.hypot(a.x - b.x, a.y - b.y) < 20 && ['s', 'sx', 'sy', 'o', 'p'].every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.1) && b.o > 0.3) once(`${called} comes in again every ${spec.loop}s, because "loop" repeats its "in" too; put the "in" on a group around it`);
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 20 && ['s', 'sx', 'sy', 'o'].every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.1) && b.o > 0.3) once(`${called} comes in again every ${spec.loop}s, because "loop" repeats its "in" too; put the "in" on a group around it`);
     }
     if (late > spec.loop) ctx.notes.push(`${called} loops every ${spec.loop}s, so its keys after that never play; use at for the start time and count key times from there`);
   }
@@ -511,7 +512,13 @@ function bounds(node, p, m, body) {
     const lines = wrapText(p.text, p), w = Math.max(...lines.map((l) => textWidth(l, p))), x = { l: 0, r: -w }[p.anchor] ?? -w / 2, half = (((lines.length - 1) * 1.15) / 2 + 0.35) * p.size;
     return mapBox([x, -half, x + w, half], m);
   }
-  return (type === 'line' ? p.pts : tracePath(p.d)).reduce((b, [x, y]) => union(b, mapBox([x, y, x, y], m)), undefined);
+  let b;
+  for (const [x, y] of type === 'line' ? p.pts : tracePath(p.d)) {
+    const u = m[0] * x + m[2] * y + m[4], v = m[1] * x + m[3] * y + m[5];
+    if (!b) b = [u, v, u, v];
+    else { if (u < b[0]) b[0] = u; if (v < b[1]) b[1] = v; if (u > b[2]) b[2] = u; if (v > b[3]) b[3] = v; }
+  }
+  return b;
 }
 /** How far an element reaches below its own y. */
 const bottomOf = (node, p, body) => (bounds(node, p, matrixOf(p, 0, 0), body) ?? bounds(node, p, matrixOf(p, 0, 0)))?.[3] ?? 0;
@@ -537,11 +544,12 @@ function showsAt(node, t) {
 }
 
 /** `lead` is how much of the time before 0 came from rep's stagger; anything earlier is before the element's start. */
-function propsAt(node, t, lead = 0) {
+/** With `quick` only the place matters: shapes do not morph, and the lowest point of a falling thing is measured once. */
+function propsAt(node, t, lead = 0, quick) {
   const run = Math.max(t, -lead);
   const p = { ...DEFAULTS, ...node.spec };
   for (const name in p) if (p[name] === undefined) p[name] = DEFAULTS[name];
-  for (const name in node.tracks) p[name] = node.tracks[name](t);
+  for (const name in node.tracks) if (!quick || name !== 'd' || node.fall) p[name] = node.tracks[name](t);
   for (const [name, [amp, period, phase = 0, from = -Infinity, to = Infinity]] of node.osc) {
     // Fade in and out of the window over a quarter second, so a walk cycle settles instead of snapping.
     const gate = Math.min(1, Math.max(0, (run - from) / 0.25), Math.max(0, (to - run) / 0.25));
@@ -560,11 +568,12 @@ function propsAt(node, t, lead = 0) {
     p.x += f.x; p.y += f.y;
     if (p.turn) p.rot += f.angle;
   }
-  if (node.type === 'text') { p.text = formatText(p); const { font, weight } = suitFont(p.text, p); p.font = font; p.weight = weight; }
+  if (node.type === 'text' && !quick) { p.text = formatText(p); const { font, weight } = suitFont(p.text, p); p.font = font; p.weight = weight; }
   if (node.fall) {
     const f = node.fall(t);
     if (p.rot || p.skew) p.land = [f.sx, f.sy]; else { p.sx *= f.sx; p.sy *= f.sy; }
-    p.y = f.bottom - bottomOf(node, p, node.body);
+    const low = quick?.low ?? bottomOf(node, p, node.body); if (quick) quick.low = low;
+    p.y = f.bottom - low;
   }
   return p;
 }
@@ -993,10 +1002,11 @@ function audit(scene) {
     for (const x of texts) {
       for (const words of [short(x), x.text.slice(0, 24)]) places.set(words, (places.get(words) ?? new Set()).add(x.node.where));
       if (x.box[2] < 0 || x.box[3] < 0 || x.box[0] > W || x.box[1] > H) continue; // waiting off stage is fine
-      const over = Math.max(-x.box[0], -x.box[1], x.box[2] - W, x.box[3] - H), c = clipped.get(x.node) ?? { seen: 0, cut: 0, worst: 0, x, fits: true, eyes: new Map() };
+      const over = Math.max(-x.box[0], -x.box[1], x.box[2] - W, x.box[3] - H), c = clipped.get(x.node) ?? { seen: 0, cut: 0, worst: 0, x, fits: true, looks: [] };
       c.seen++;
       c.fits &&= x.box[2] - x.box[0] < W * 0.98 && x.box[3] - x.box[1] < H * 0.98;
-      if (over > 2) { const eye = String(x.eye?.map((v) => v.toFixed(2))); c.eyes.set(eye, (c.eyes.get(eye) ?? 0) + 1); c.cut++; c.worst = Math.max(c.worst, over); }
+      c.looks.push({ i, eye: x.eye, over: over > 2, mid: [(x.box[0] + x.box[2]) / 2, (x.box[1] + x.box[3]) / 2] });
+      if (over > 2) { c.cut++; c.worst = Math.max(c.worst, over); }
       clipped.set(x.node, c);
     }
     for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) {
@@ -1016,10 +1026,16 @@ function audit(scene) {
   for (const t of ownMoments(scene, seen)) { const canvas = [W, H]; canvas.seen = seen; renderSvg(scene, t, 1, canvas); }
   const out = [];
   // When the camera glides past a text that would fit, a smaller size does not help.
-  const passed = [], gliding = (eyes, cut) => Math.max(...eyes.values()) <= cut / 2; // else the camera stood still for most of that time
-  for (const { seen: n, cut, worst, x, fits, eyes } of clipped.values()) if (cut >= n / 2) fits && gliding(eyes, cut) ? passed.push(name(x)) : out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
+  // It glides where it carries the text along by more than 3% of the picture per second. Shaking or a slow zoom does not.
+  const passed = [], step = dur / samples, reach = Math.max(1, Math.round(0.5 / step));
+  const gliding = (looks, cut) => looks.filter(({ eye, over, mid }, n) => {
+    const a = looks[Math.max(0, n - reach)], b = looks[Math.min(looks.length - 1, n + reach)], back = over && eye && a.eye && b.eye && invert(eye);
+    if (!back) return false;
+    const to = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], spot = to(back, mid), p = to(a.eye, spot), q = to(b.eye, spot);
+    return Math.hypot(p[0] - q[0], p[1] - q[1]) / Math.max(0.6, (b.i - a.i) * step) > W * 0.03;
+  }).length >= cut / 2;
+  for (const { seen: n, cut, worst, x, fits, looks } of clipped.values()) if (cut >= n / 2) fits && gliding(looks, cut) ? passed.push(name(x)) : out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
   if (passed.length) out.push(`${passed.length > 1 ? 'texts' : 'text'} ${passed.slice(0, 6).join(', ')} ${passed.length > 6 ? `and ${passed.length - 6} more ` : ''}${passed.length > 1 ? 'are' : 'is'} cut off by the frame edge most of the time, because the camera is moving past; let it arrive first and rest there (key the same x and y twice), or show the text later`);
-  for (const o of overlaps.values()) if (o.count > 1 && (o.count * dur) / samples > 0.3) out.push(`texts ${name(o.p)} and ${name(o.q)} overlap from about ${o.from.toFixed(1)}s`);
   // Copies made by rep or use share one original, which counts as shown when any copy is. Children
   // are only listed when their parent shows, because otherwise the parent is the thing to fix.
   const shown = new Map(), visited = new Set();
@@ -1027,31 +1043,85 @@ function audit(scene) {
     for (const n of nodes) {
       if (visited.has(n)) continue;
       visited.add(n);
-      const s = shown.get(n.where) ?? { seen: false, id: n.spec.id, parent, late: n.spec.at > 0 && n.enter?.start > 0 && n.spec.at + n.enter.start >= dur ? num(n.spec.at + n.enter.start) : 0 };
-      s.seen ||= seen.has(n) || n.length > 0; shown.set(n.where, s);
+      const s = shown.get(n.where) ?? { seen: false, id: n.spec.id, parent };
+      s.late ??= n.late; s.seen ||= seen.has(n) || n.length > 0; shown.set(n.where, s);
       if (n.children) collect(n.children, n.rep ? parent : n.where);
     }
   };
   collect(scene.nodes);
   for (const [where, s] of shown) if (!s.seen && (s.parent === undefined || shown.get(s.parent).seen)) out.push(`${s.id ? `"${s.id}"` : where} never appears; ${s.late ? `its "in" counts from its "at", so it would only come at ${s.late}s` : 'check its position, opacity and times'}`);
+  // Words scattered by one repeat are one problem, however many pairs of them collide.
+  const clouds = new Map();
+  for (const o of overlaps.values()) {
+    if (!(o.count > 1 && (o.count * dur) / samples > 0.3)) continue;
+    const cloud = o.p.loose && o.q.loose && o.p.loose !== o.q.loose && o.p.loose.where === o.q.loose.where ? o.p.loose.where : undefined, c = clouds.get(cloud);
+    if (cloud !== undefined && c) c.pairs++; else { const entry = { ...o, pairs: 1, at: out.push('') - 1 }; clouds.set(cloud ?? entry, entry); }
+  }
+  for (const { p, q, from, pairs, at } of clouds.values()) out[at] = `texts ${name(p)} and ${name(q)} ${pairs > 1 ? `(and ${pairs - 1} more ${pairs > 2 ? 'pairs' : 'pair'} scattered with them) ` : ''}overlap from about ${from.toFixed(1)}s`;
   return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more`] : out;
 }
 
-/** The tail of something that moves: where it was during the last moments, narrowing to a point. */
-function tailOf(node, t, parent, canvas, camera, colours, lead, pad) {
+/**
+ * Where an element was d seconds ago: the matrix from its inside to the top of its scene, without cameras, and its
+ * own time. A throw is followed back through `flown`, its time in the air, which may have begun before its scene did.
+ */
+function pastOf(node, past, lead, flown) {
+  const quick = {};
+  return (d) => {
+    const { m, t } = past(d), lt = flown === undefined ? localTime(node.spec, t, lead) : flown - d, p = propsAt(node, lt, lead, quick);
+    if (node.middle) [p.px, p.py] = node.middle;
+    if (!node.pieces) applyPresets(p, node.enter, node.exit, lt);
+    return { m: mul(m, matrixOf(p)), t: lt };
+  };
+}
+
+/** How wide the strokes of an element are. A flat line has no height of its own. */
+function strokeOf(node, p, given) {
+  const sw = node.spec.sw !== undefined || node.tracks.sw ? p.sw : given;
+  if (node.children) return Math.max(0, ...node.children.map((c) => strokeOf(c, propsAt(c, 0), sw)));
+  return node.type === 'line' || p.stroke !== undefined ? sw ?? p.sw : 0;
+}
+
+/** The colour for a tail. A group without its own takes that of its largest child. */
+function tintOf(node, p, colours) {
+  const seen = (v) => { if (v === undefined) return undefined; const [c] = paintParts(v).filter((c) => parseColor(c)?.[3] > 0).sort((x, y) => parseColor(y)[3] - parseColor(x)[3]); return c; };
+  const own = seen(p.fill) ?? seen(p.stroke);
+  if (own || !node.children) return own ?? seen(colours.fill) ?? seen(colours.stroke);
+  node.bySize ??= node.children.map((c) => { const q = propsAt(c, 0), b = bounds(c, q, matrixOf(q)); return { c, area: b ? (b[2] - b[0]) * (b[3] - b[1]) : 0 }; }).sort((x, y) => y.area - x.area).map(({ c }) => c);
+  for (const c of node.bySize) { const found = tintOf(c, propsAt(c, 0), colours); if (found) return found; }
+  return undefined;
+}
+
+/** A tapering tail along the way an element came, in the coordinates of its parent. */
+function tailOf(node, t, parent, canvas, camera, colours, lead, pad, past) {
   const { spec } = node;
   if (isWaiting(node, t, lead)) return null;
-  const lt = localTime(spec, t, lead), p = propsAt(node, lt, lead), length = Math.min(node.trail, lt);
+  const lt = localTime(spec, t, lead), p = propsAt(node, lt, lead);
+  // In a loop the tail goes on from one round to the next, except for throws, which start again.
+  let length = Math.min(node.trail, spec.loop > 0 && !node.flight ? t - (spec.at ?? 0) + lead : lt, node.enter ? lt - node.enter.start : Infinity);
   if (length < 1e-3 || !applyPresets(p, node.enter, node.exit, lt) || p.o <= 0.01) return null;
-  const size = bounds(node, p, [1, 0, 0, 1, 0, 0]); if (!size) return null;
+  const size = node.children ? (node.extent ??= bounds(node, p, [1, 0, 0, 1, 0, 0])) : bounds(node, p, [1, 0, 0, 1, 0, 0]); if (!size) return null;
   // Circles and rectangles are as wide in the middle as their box. Other shapes are not, and the tail would stick out beside them.
   const thin = node.type === 'line' && (p.fill === undefined || /^\s*none\s*$/i.test(p.fill)), full = ['circle', 'ellipse', 'rect'].includes(node.type) ? 1 : 0.5;
-  const thick = ((thin ? p.sw : Math.min(size[2] - size[0], size[3] - size[1]) * full) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy));
+  const stroke = strokeOf(node, p, colours.sw), wide = Math.min(size[2] - size[0], size[3] - size[1]) * full;
+  const thick = ((thin ? stroke : Math.max(wide, stroke)) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy));
   if (!(thick > 0.1)) return null; // it has shrunk to nothing
-  const mid = [(size[0] + size[2]) / 2, (size[1] + size[3]) / 2], middle = (q) => { if (node.middle) [q.px, q.py] = node.middle; const m = matrixOf(q); return [m[0] * mid[0] + m[2] * mid[1] + m[4], m[1] * mid[0] + m[3] * mid[1] + m[5]]; };
-  const way = Array.from({ length: 9 }, (_, i) => propsAt(node, lt - (length * i) / 8, lead)).map(middle), [now] = way, left = [], right = [], [hx, hy] = middle(p);
-  const line = way.map(([x, y]) => [hx + x - now[0], hy + y - now[1]]);
+  const mid = [(size[0] + size[2]) / 2, (size[1] + size[3]) / 2], before = pastOf(node, past, lead, node.flight ? lt : undefined), home = invert(past(0).m); if (!home) return null;
+  const apply = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], at = (d) => apply(home, apply(before(d).m, mid)), gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const trace = () => Array.from({ length: 9 }, (_, i) => at((length * i) / 8));
+  let line = trace();
+  // Where it jumped (a hold key, or the next round of a loop), the tail ends.
+  for (let i = 0; i < 8; i++) {
+    const step = gap(line[i], line[i + 1]), beside = Math.min(i ? gap(line[i - 1], line[i]) : Infinity, i < 7 ? gap(line[i + 1], line[i + 2]) : Infinity);
+    if (step < 8 || step < 3 * beside) continue;
+    let lo = (length * i) / 8, hi = (length * (i + 1)) / 8, [from, to] = [line[i], line[i + 1]];
+    for (let n = 0; n < 12; n++) { const m = (lo + hi) / 2, q = at(m); if (gap(from, q) > gap(q, to)) [hi, to] = [m, q]; else [lo, from] = [m, q]; }
+    if (gap(from, to) < step / 2) continue;
+    length = lo; if (length < 1e-3) return null;
+    line = trace(); break;
+  }
   if (line.some(([x, y]) => !(Math.abs(x) < FAR && Math.abs(y) < FAR))) return null;
+  const left = [], right = [];
   for (let i = 0, nx = 0, ny = 0; i < 8; i++) {
     const [x, y] = line[i], [ax, ay] = line[Math.max(0, i - 1)], [bx, by] = line[i + 1], d = Math.hypot(ax - bx, ay - by), w = thick * (1 - i / 8);
     if (d > 0.01) [nx, ny] = [(by - ay) / d, (ax - bx) / d]; // where it stood still, the last direction goes on
@@ -1061,8 +1131,7 @@ function tailOf(node, t, parent, canvas, camera, colours, lead, pad) {
   const pts = [...left, line[8], ...right], cam = camera?.(p.depth), m = cam?.m ?? [1, 0, 0, 1, 0, 0];
   const box = pts.reduce((b, [x, y]) => union(b, [x, y, x, y]), undefined);
   if (!onScreen(box, mul(parent, m), canvas, pad)) return null;
-  const paints = [p.fill, p.stroke, colours.fill, colours.stroke].find((c) => c !== undefined && !/^\s*none\s*$/i.test(c)) ?? '#fff';
-  const path = `<path d="M${pts.map(([x, y]) => `${num(x)} ${num(y)}`).join('L')}Z" fill="${ink(paintParts(paints).find((c) => parseColor(c)) ?? '#fff')}" fill-opacity="${num(p.o * 0.5)}"/>`; // not opacity, which would cost a layer for each
+  const path = `<path d="M${pts.map(([x, y]) => `${num(x)} ${num(y)}`).join('L')}Z" fill="${ink(tintOf(node, p, colours) ?? '#fff')}" fill-opacity="${num(p.o * 0.5)}"/>`; // not opacity, which would cost a layer for each
   return { svg: cam?.tf ? `<g transform="${cam.tf}">${path}</g>` : path, box: mapBox(box, m) };
 }
 function isWaiting({ spec, thrown }, t, lead) {
@@ -1072,11 +1141,11 @@ function isWaiting({ spec, thrown }, t, lead) {
 }
 
 /** Returns { svg, box } with the box in the parent's coordinates, or null when nothing shows. */
-function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 0, pad = 0) {
-  const body = renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad), tail = node.trail ? tailOf(node, t, parent, canvas, camera, colours, lead, pad) : null;
+function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 0, pad = 0, past = (d) => ({ m: [1, 0, 0, 1, 0, 0], t: t - d })) {
+  const body = renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, past), tail = node.trail ? tailOf(node, t, parent, canvas, camera, colours, lead, pad, past) : null;
   return body && tail ? { svg: tail.svg + body.svg, box: union(tail.box, body.box) } : body ?? tail;
 }
-function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad) {
+function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, past) {
   const { spec } = node;
   if (isWaiting(node, t, lead)) return null;
   const lt = localTime(spec, t, lead);
@@ -1097,7 +1166,8 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad) {
     const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
     const { part, loose, eye } = canvas, moved = node.camera && cameraFor(node.camera, lt);
     if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; if (node.loose) canvas.loose = node; canvas.eye = cam?.m ?? eye; }
-    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach); if (r) { inner += r.svg; box = union(box, r.box); } }
+    const before = node.length ? undefined : pastOf(node, past, lead); // a scene that slides in leaves no tails
+    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach, before); if (r) { inner += r.svg; box = union(box, r.box); } }
     canvas.alpha = alpha; canvas.part = part; canvas.loose = loose; canvas.eye = eye;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
