@@ -21,10 +21,10 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 | line | `pts` [[x,y],...], `closed`; coloured by `stroke` |
 | path | `d`: SVG path data or a shorthand: `circle 80`, `ellipse 90 50`, `rect 200 100`, `ngon 6 80`, `star 5 100 45`, `heart 90`. Circles start at the top and run clockwise, so a progress ring needs only `trim`. Keying `d` morphs between any two shapes. With only a `stroke` it is hollow |
 | text | `text` (`\n` for lines), `size`, `weight`, `font` sans/serif/mono/display, `anchor` l/c/r, `ls`, `italic`, `wrap` max width in px, `split` char/word with `stagger` seconds. Emoji are drawn in one colour |
-| group | `el` children, positioned relative to the group. `fill` and `stroke` on a group or `use` colour the children that set neither, and can be keyed; `sw` and `dash` pass down too |
+| group | `el` children, positioned relative to the group. `fill` and `stroke` on a group or `use` colour the children that set neither, and can be keyed; `sw`, `dash` and `cap` pass down too |
 | use | `ref` a name in `defs`; `"defs":{"tree":[elements]}` |
 
-**All elements:** `id` (keep it stable), `x y`, `s` scale, `sx sy`, `rot` degrees, `skew`, `px py` pivot for `rot` and `s`, measured from `x y` (default 0 0: the centre of a shape, but a group's own origin, so give a group the `x y` of its middle and place children around 0 0; a `line` or `path` turns about its `x y`; a 100px tall bar has its base at `"py":50`), `spin` degrees per second, `o` opacity, `fill`, `stroke`, `sw` stroke width, `dash` "12 8", `trim` 0-1 draws a line or path on, `blur`, `shadow` "dx dy blur color", `glow` "size color" (any shape, text or group).
+**All elements:** `id` (keep it stable), `x y`, `s` scale, `sx sy`, `rot` degrees, `skew`, `px py` pivot for `rot` and `s`, measured from `x y` (default 0 0: the centre of a shape, but a group's own origin, so give a group the `x y` of its middle and place children around 0 0; a `line` or `path` turns about its `x y`; a 100px tall bar has its base at `"py":50`), `spin` degrees per second, `o` opacity, `fill`, `stroke`, `sw` stroke width, `dash` "12 8", `cap` line ends round (default) or flat, `trim` 0-1 draws a line or path on, `blur`, `shadow` "dx dy blur color", `glow` "size color" (any shape, text or group).
 **Paint:** `#hex`, `#rrggbbaa`, `none`, `lin angle c1 c2 ...` (90 is top to bottom), `rad c1 c2 ...`; end on `none` to fade out (soft light).
 
 **Keyframes:** `"k":{"time":{changed props,"e":"ease"}}`. List only what changes; numbers, colours, gradients of the same kind (also in `bg`), `d` and `pts`, `glow`, `shadow` and `dash` all animate. `e` eases the move arriving at that key. Without `e`, motion starts and stops gently and flows through middle keys; use `"e":"lin"` for constant speed. A static value (`"x":200`) counts as a key at 0; otherwise a property holds its first key's value until then.
@@ -41,6 +41,10 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 {"t":"rect","x":240,"base":600,"w":110,"cr":8,"in":"grow 0.3","rep":{"x":200,"at":0.15,"vals":{"h":[120,180,300],"fill":["#79c","#79c","#fb0"]}}},
 {"t":"text","x":240,"size":32,"in":"fade 0.7","rep":{"x":200,"at":0.15,"vals":{"text":[12,18,30],"y":[450,390,270]}}},
 {"t":"text","x":240,"y":640,"size":28,"rep":{"x":200,"vals":{"text":["Mon","Tue","Wed"]}}}
+```
+A pie is a circle with a stroke as wide as its radius is, twice over; `rot` is where each slice starts (the sum of those before × 360). A smaller `sw` makes a ring:
+```json
+{"t":"path","d":"circle 90","x":400,"y":380,"sw":180,"cap":"flat","in":"draw 0.3","rep":{"at":0.4,"vals":{"trim":[0.45,0.3,0.25],"rot":[0,162,270],"stroke":["#4cf","#f28","#fb0"]}}}
 ```
 
 For cards and other groups, names starting with `$` fill placeholders anywhere inside the element:

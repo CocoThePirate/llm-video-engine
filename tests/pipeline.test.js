@@ -163,18 +163,19 @@ test('RIFE modes refuse scenes whose images could fill the disk, and use vector 
   assert.match(r.notes.join(), /GB of temporary images/);
 });
 
-test('cancelling a call stops its render, leaves nothing running and frees the server', { timeout: 60_000 }, async () => {
+test('cancelling a call stops its render, leaves nothing running and frees the server', { timeout: 60_000 }, async (t) => {
   const { execFileSync } = await import('node:child_process');
   const client = new Client({ name: 'test', version: '1.0.0' });
   const transport = new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'src', 'mcp.js')], stderr: 'inherit' });
   await client.connect(transport);
   // Every process started by this server, directly or not. Recorded while the render runs, because orphans lose their parent.
+  // Process numbers are reused: a program whose parent is long gone can seem to belong to us, so a child must also be younger.
   const family = () => {
     const rows = process.platform === 'win32'
-      ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }'], { encoding: 'utf8' })
-      : execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' });
-    const all = rows.trim().split(/\r?\n/).map((l) => l.trim().split(/\s+/)), found = new Map(), todo = [String(transport.pid)];
-    while (todo.length) { const parent = todo.pop(); for (const [pid, ppid, name] of all) if (ppid === parent && !found.has(pid)) { found.set(pid, name); todo.push(pid); } }
+      ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(if ($_.CreationDate) { $_.CreationDate.Ticks } else { 0 }) $($_.Name)" }'], { encoding: 'utf8' })
+      : execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' }).replace(/^(\s*\d+\s+\d+)/gm, '$1 0');
+    const all = rows.trim().split(/\r?\n/).map((l) => l.trim().split(/\s+/)), found = new Map(), todo = [String(transport.pid)], born = new Map(all.map(([pid, , time]) => [pid, BigInt(time)]));
+    while (todo.length) { const parent = todo.pop(); for (const [pid, ppid, time, name] of all) if (ppid === parent && !found.has(pid) && BigInt(time) >= (born.get(parent) ?? 0n)) { found.set(pid, name); todo.push(pid); } }
     return found;
   };
   const alive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch { return false; } };
@@ -194,8 +195,11 @@ test('cancelling a call stops its render, leaves nothing running and frees the s
     assert.deepEqual(partial(), []);
     const next = await client.callTool({ name: 'create_video', arguments: { scene, output: join(dir, 'next.mp4') } }, undefined, { timeout: 20_000 });
     assert.ok(!next.isError, next.content[0].text);
-    const left = [...started].filter(([pid]) => alive(pid));
-    assert.deepEqual(left, [], 'processes of the cancelled render are still running');
+    // On a busy computer a stopped process can need a moment to go. One that stays still fails the test.
+    const left = () => [...started].filter(([pid]) => alive(pid)), since = Date.now(), first = left();
+    while (left().length && Date.now() - since < 10_000) await new Promise((r) => setTimeout(r, 50));
+    if (first.length) t.diagnostic(`${first.map(([, name]) => name).join(', ')} needed ${Date.now() - since} ms more to end`);
+    assert.deepEqual(left(), [], 'processes of the cancelled render are still running');
     assert.ok(!existsSync(join(dir, 'cancel.mp4')));
   } finally { await client.close(); }
 });

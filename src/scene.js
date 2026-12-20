@@ -7,7 +7,7 @@ import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
 import { checkAudio } from './audio.js';
 
-export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'rep', 'along', 'p', 'turn', 'spin'];
+export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'cap', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'rep', 'along', 'p', 'turn', 'spin'];
 export const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
@@ -19,7 +19,7 @@ export const TYPES = {
   use: ['ref'],
 };
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
-const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'fall', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
+const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
 const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left']);
 const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
@@ -45,7 +45,7 @@ export class SceneError extends Error {
 }
 
 // What other formats call these properties.
-const ALSO = { opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
+const ALSO = { opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', strokeLinecap: 'cap', 'stroke-linecap': 'cap', linecap: 'cap', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
 function nearest(word, options) {
   if (Object.hasOwn(ALSO, word) && [...options].includes(ALSO[word])) return ` (did you mean "${ALSO[word]}"?)`;
   const dist = (a, b) => {
@@ -84,6 +84,7 @@ function badValue(p, v) {
   }
   if (p === 'text') return ['string', 'number'].includes(typeof v) ? undefined : 'must be a string';
   if (p === 'font') return Object.hasOwn(FONTS, v) ? undefined : `must be ${Object.keys(FONTS).join(', ')}`;
+  if (p === 'cap') return ['round', 'flat'].includes(v) ? undefined : 'must be round or flat';
   if (p === 'anchor') return ['l', 'c', 'r'].includes(v) ? undefined : 'must be l, c or r';
   if (['d', 'along', 'ref', 'id', 'in', 'out', 'split'].includes(p)) return typeof v === 'string' ? undefined : 'must be a string';
   return undefined;
@@ -627,7 +628,7 @@ function trimDash(subs, key, trim, dash) {
 
 function style(p, defs, stroked, box, fillBox) {
   let s = ` fill="${p.fill === undefined ? (stroked ? 'none' : '#fff') : paint(p.fill, defs, fillBox)}"`;
-  if (p.stroke !== undefined || stroked) s += ` stroke="${paint(p.stroke ?? '#fff', defs, box)}" stroke-width="${num(p.sw)}" stroke-linecap="round" stroke-linejoin="round"`;
+  if (p.stroke !== undefined || stroked) s += ` stroke="${paint(p.stroke ?? '#fff', defs, box)}" stroke-width="${num(p.sw)}" stroke-linecap="${p.cap === 'flat' ? 'butt' : 'round'}" stroke-linejoin="round"`;
   if (p.dash && p.trim >= 1) s += ` stroke-dasharray="${esc(p.dash)}"`;
   return s;
 }
@@ -809,7 +810,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   if (node.children) {
     inner = '';
     const alpha = canvas.alpha, inside = leadFor(node, lead), own = (k) => (spec[k] !== undefined || node.tracks[k] || node.osc.some(([o]) => o === k) ? p[k] : colours[k]);
-    const passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke, sw: own('sw'), dash: own('dash') };
+    const passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke, sw: own('sw'), dash: own('dash'), cap: own('cap') };
     // A child just outside the frame still matters when this group's glow, blur or shadow reaches in.
     const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
     if (canvas.texts) canvas.alpha *= p.o;
@@ -823,6 +824,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
     }
     if (colours.sw !== undefined && spec.sw === undefined && !node.tracks.sw) p.sw = colours.sw;
     p.dash ??= colours.dash;
+    p.cap ??= colours.cap;
     // A single straight line has no inside, so a fill can only have meant its colour.
     if (node.type === 'line' && p.stroke === undefined && p.fill !== undefined && p.pts.length === 2) { p.stroke = p.fill; p.fill = undefined; }
     box = outline(node.type, p);

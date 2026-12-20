@@ -1,0 +1,6 @@
+{"dur":5,"bg":"#14182b","el":[
+ {"id":"title","t":"text","text":"Where the time goes","x":640,"y":80,"size":52,"weight":700,"in":"fade 0 0.4"},
+ {"id":"slices","t":"path","d":"circle 130","x":400,"y":400,"sw":110,"cap":"flat","in":"draw 0.4 0.6","rep":{"at":0.5,"vals":{"trim":[0.45,0.3,0.25],"rot":[0,162,270],"stroke":["#4cc9f0","#f72585","#ffb703"]}}},
+ {"id":"total","t":"text","text":"{n} h","n":0,"x":400,"y":400,"size":54,"weight":700,"k":{"0.4":{"n":0},"2":{"n":40}}},
+ {"id":"legend","t":"group","x":740,"y":290,"in":"left 0.6","rep":{"y":110,"at":0.5,"vals":{"$c":["#4cc9f0","#f72585","#ffb703"],"$label":["Meetings","Email","Real work"],"$p":[45,30,25]}},"el":[
+  {"t":"rect","w":44,"h":44,"cr":10,"fill":"$c"},{"t":"text","text":"$label","x":50,"anchor":"l","size":36},{"t":"text","text":"$p%","x":400,"anchor":"r","size":36,"weight":700}]}]}
