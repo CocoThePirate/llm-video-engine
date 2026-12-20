@@ -376,7 +376,8 @@ function throwOf(node, side, slow, sink = 0) {
   // All copies look alike at the same time, so they share what is worked out for it.
   const poses = (node.poses ??= new Map()), pose = (t) => { const k = moves ? Math.round(t * 120) : 0; if (!poses.has(k)) poses.set(k, propsAt(still, k / 120)); return poses.get(k); };
   const { spin } = pose(0), plan = (turned, lift) => {
-    const depth = (t, way) => { const p = pose(t), low = ground - p.y - lowOf(node, { ...p, rot: p.rot + turned(t) + (p.turn ? way : 0) }); return lift ? Math.max(0, low) : low; };
+    const depth = (t, way) => { const p = pose(t), { rot } = p; p.rot = rot + turned(t) + (p.turn ? way : 0); const low = ground - p.y - lowOf(node, p); p.rot = rot; // quicker than a copy of p at every step
+      return lift ? Math.max(0, low) : low; };
     depth.fixed = !moves; return planFly(fly, side, slow, depth);
   };
   const box = (rot) => bounds(node, { ...pose(0), rot }, matrixOf({ ...pose(0), rot }, 0, 0), node.body) ?? [0, 0, 0, 0], high = (b) => b[3] - b[1];

@@ -60,5 +60,5 @@ test('a thrown path that changes its shape can have a tail', () => {
 
 test('many flipping copies with a floor are ready in reasonable time', () => {
   const began = performance.now(); compileScene({ dur: 5, el: [{ t: 'path', d: 'star 5 20', x: 640, y: 100, spin: 200, osc: { sx: [1, 0.7] }, fly: { speed: 500, spread: 120, floor: 650 }, rep: { n: 500 } }] });
-  assert.ok(performance.now() - began < 3000, `${Math.round(performance.now() - began)} ms`); // it was 7000
+  assert.ok(performance.now() - began < 3000, `${Math.round(performance.now() - began)} ms`); // it was 16000
 });
