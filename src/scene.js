@@ -12,8 +12,8 @@ export const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
   rect: ['w', 'h', 'cr', 'base', 'left'],
-  path: ['d'],
-  line: ['pts', 'closed'],
+  path: ['d', 'arrow'],
+  line: ['pts', 'closed', 'arrow'],
   text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic', 'wrap', 'split', 'stagger', 'n', 'box'],
   group: ['el'],
   use: ['ref'],
@@ -21,13 +21,13 @@ export const TYPES = {
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
 const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'fly', 'rep', 'along', 'turn', 'trail', 'in', 'out', 'wrap', 'split', 'stagger', 'box']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
-const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left', 'trail']);
+const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left', 'trail', 'arrow']);
 const TOP = ['scenes', 'size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 // `work` is all pixels of the video: two minutes of 4K at 120 fps, which still ends well before the time limit.
 export const LIMITS = { dur: 300, pixels: 3840 * 2160, fps: 120, shapes: 5000, work: 3840 * 2160 * 120 * 120 };
 
 // Far beyond anything useful, and well inside what the renderer survives: it crashes on huge shapes.
-const MOST = { s: 1000, sx: 1000, sy: 1000, blur: 500, skew: 85, n: 1e15 }, FAR = 100_000, MOST_BLUR = 500;
+const MOST = { s: 1000, sx: 1000, sy: 1000, blur: 500, skew: 85, n: 1e15, arrow: 1000 }, FAR = 100_000, MOST_BLUR = 500;
 const badNumber = (p, v) => {
   if (!Number.isFinite(v)) return 'must be a number';
   const most = MOST[p] ?? FAR;
@@ -46,7 +46,7 @@ export class SceneError extends Error {
 }
 
 // What other formats call these properties.
-const ALSO = { mask: 'clip', clipPath: 'clip', 'clip-path': 'clip', overflow: 'clip', opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', strokeLinecap: 'cap', 'stroke-linecap': 'cap', linecap: 'cap', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', padding: 'box', pad: 'box', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
+const ALSO = { mask: 'clip', clipPath: 'clip', 'clip-path': 'clip', overflow: 'clip', opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', strokeLinecap: 'cap', 'stroke-linecap': 'cap', linecap: 'cap', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', padding: 'box', pad: 'box', arrowhead: 'arrow', head: 'arrow', markerEnd: 'arrow', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
 function nearest(word, options) {
   if (Object.hasOwn(ALSO, word) && [...options].includes(ALSO[word])) return ` (did you mean "${ALSO[word]}"?)`;
   const dist = (a, b) => {
@@ -197,6 +197,9 @@ function compileElement(spec, where, ctx) {
   }
   if ([node.enter, node.exit].some((q) => q?.name === 'draw') && type !== 'line' && (['text', 'group', 'use'].includes(type) || (spec.stroke === undefined && !tracks.stroke && !(ctx.stroked && spec.fill === undefined)))) {
     ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} uses "draw", which only works on lines and on shapes with a stroke`);
+  }
+  if ((spec.arrow > 0 || tracks.arrow) && ((type === 'line' && (spec.closed || (spec.fill !== undefined && spec.stroke === undefined && spec.pts?.length > 2))) || (type === 'path' && ((spec.stroke === undefined && !tracks.stroke && !ctx.stroked) || (typeof spec.d === 'string' && !tracks.d && parsePath(spec.d).at(-1)?.closed))))) {
+    ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} uses "arrow", which only works on lines and paths with a stroke that are open at the end`);
   }
   if ((spec.depth !== undefined || tracks.depth) && (where.replace(/^scenes\[\d+\]\.el/, 'el').includes('.el[') || where.startsWith('defs.'))) {
     ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} has "depth", which only works on top-level elements; set it on the outermost group`);
@@ -540,7 +543,7 @@ function compileScenes({ list }, shared, [W, H], ctx) {
 export function compileScene(input) {
   const problems = [];
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new SceneError(['scene must be a JSON object']);
-  for (const key of Object.keys(input)) if (!TOP.includes(key)) problems.push(`unknown top-level key "${key}"${nearest(key, TOP)}`);
+  for (const key of Object.keys(input)) if (!TOP.includes(key)) problems.push(`unknown top-level key "${key}"${['sfx', 'music'].includes(key) ? `; it goes inside "audio": "audio":{"${key}":${key === 'sfx' ? '{"0.5":"pop"}' : '"calm"'}}` : nearest(key, TOP)}`);
   const [W, H] = Array.isArray(input.size) ? input.size : [1280, 720];
   const plan = input.scenes === undefined ? undefined : planScenes(input, problems);
   const fps = input.fps ?? 60, { dur, audio } = plan ?? input;
@@ -948,7 +951,7 @@ function outline(type, p) {
   }
   let b;
   for (const [x, y] of pointsOf(type, p)) b = union(b, [x, y, x, y]);
-  return grow(b, sw);
+  return grow(b, sw + (p.arrow > 0 ? p.arrow / 2 : 0));
 }
 
 const lengths = new Map();
@@ -1031,6 +1034,10 @@ function shape(type, p, defs) {
   }
   if (p.trim <= 0.0005) return '';
   const box = outline(type, p);
+  if (p.arrow > 0 && (p.stroke !== undefined || stroked)) {
+    const all = subs ?? parsePath(d), head = arrowHead(all, p);
+    if (head) return `${shape(type, { ...p, arrow: undefined, trim: head.trim }, defs)}<path d="${head.d}" fill="${paint(p.stroke ?? '#fff', defs, box)}"/>`;
+  }
   if (!(p.trim < 1)) return `<path d="${d}"${style(p, defs, stroked, box)}/>`;
   if (subs.length === 1) return `<path d="${d}"${style(p, defs, stroked, box)}${trimDash(subs, d, p.trim, p.dash)}/>`;
   // Dashes restart on every subpath, so draw each one separately, in turn, with its share of the length.
@@ -1044,6 +1051,16 @@ function shape(type, p, defs) {
     left -= sizes[i];
   }
   return out;
+}
+
+/** The head at the end of what is drawn so far, which grows with the first bit of line, and how far the line itself goes: not to the tip, or its blunt end would show there. */
+function arrowHead(subs, p) {
+  const last = subs.at(-1); if (!last || last.closed) return undefined;
+  const sizes = subs.map((s) => lengthOf([s], toD([s]))), total = sizes.reduce((a, b) => a + b, 0), size = sizes.at(-1), on = Math.min(1, p.trim) * total, here = on - (total - size), h = Math.min(p.arrow, here);
+  if (!(h > 0.01)) return undefined;
+  const d = toD([last]), tip = pointAt(d, here / size), from = pointAt(d, (here - h) / size), way = Math.hypot(tip.x - from.x, tip.y - from.y) > 0.01 ? Math.atan2(tip.y - from.y, tip.x - from.x) : (tip.angle * Math.PI) / 180;
+  const corner = (along, side) => `${num(tip.x + Math.cos(way) * along - Math.sin(way) * side)} ${num(tip.y + Math.sin(way) * along + Math.cos(way) * side)}`;
+  return { trim: (on - h * 0.7) / total, d: `M${corner(0, 0)}L${corner(-h, h / 2)}L${corner(-h, -h / 2)}Z` };
 }
 
 /** Text split into characters or words, each entering and leaving on its own beat. */

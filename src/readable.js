@@ -27,6 +27,14 @@ async function draw(source) {
 const recolour = (svg, paint) => svg.replace(/<text[^>]*>/g, (tag) => tag.replace(/ (?:fill|stroke)="[^"]*"/g, '').replace('<text', `<text ${paint}`));
 const withoutText = (svg) => recolour(svg, 'fill="#000" fill-opacity="0"');
 
+/** Whether what lies over a text is a thin line through its middle, as through an old price: letters show above and below it. */
+function struck(covered, rows, size) {
+  let top = Infinity, bottom = -1; for (const y of covered) { if (y < top) top = y; if (y > bottom) bottom = y; }
+  if (bottom - top + 1 > Math.max(2, size * 0.2)) return false;
+  let ink = 0, above = 0, below = 0; for (const [y, n] of rows) { ink += n; if (y < top) above += n; if (y > bottom) below += n; }
+  return above > ink * 0.2 && below > ink * 0.2;
+}
+
 /** `budget` in ms: a scene that is very slow to draw gets fewer looks, the most useful ones first. */
 export async function hardToRead(scene, budget = 4000) {
   const began = performance.now();
@@ -82,7 +90,7 @@ export async function hardToRead(scene, budget = 4000) {
     const beside = [4, -4, 8, -8, 4 * w, -4 * w, 8 * w, -8 * w];
     const same = (a, b, i) => Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) <= 4;
     for (const [n, x] of texts.entries()) {
-      const side = Math.max(5, (x.size * scale) / 2), cells = new Map(), hidden = [], r = x.size * scale * 0.4;
+      const side = Math.max(5, (x.size * scale) / 2), cells = new Map(), hidden = [], rows = new Map(), r = x.size * scale * 0.4;
       const [x0, y0, x1, y1] = [Math.max(0, Math.floor(x.box[0] * scale - r)), Math.max(0, Math.floor(x.box[1] * scale - r)), Math.min(w, Math.ceil(x.box[2] * scale + r)), Math.min(h, Math.ceil(x.box[3] * scale + r))];
       for (let y = y0; y < y1; y++) for (let at = x0; at < x1; at++) {
         const i = (y * w + at) * 4, own = marks[i + 3] === 255 && marks[i] === n + 1 && !beside.some((d) => marks[i + d + 3] === 255 && marks[i + d] !== n + 1)
@@ -91,7 +99,7 @@ export async function hardToRead(scene, budget = 4000) {
         if (!own && apart < 60) continue;
         const id = `${Math.floor(at / side)} ${Math.floor(y / side)}`, cell = cells.get(id) ?? { ink: 0, clear: 0 };
         if (own) {
-          cell.ink++;
+          cell.ink++; rows.set(y, (rows.get(y) ?? 0) + 1);
           if (apart <= 4) hidden.push(i);
         }
         // An outline, glow or shadow around the letters makes them readable too.
@@ -103,7 +111,8 @@ export async function hardToRead(scene, budget = 4000) {
       if (ink >= 20 && hidden.length / ink > 0.15) {
         bright ??= await draw(recolour(svg, 'fill="#f0f"'));
         // On something as pink as the bright text, only the text's own colour can tell.
-        covered = hidden.filter((i) => same(bright, behind, i) && (behind[i] < 195 || behind[i + 1] > 60 || behind[i + 2] < 195 || (x.colour && [0, 1, 2].some((c) => Math.abs(behind[i + c] - x.colour[c] * 255) > 60)))).length;
+        covered = hidden.filter((i) => same(bright, behind, i) && (behind[i] < 195 || behind[i + 1] > 60 || behind[i + 2] < 195 || (x.colour && [0, 1, 2].some((c) => Math.abs(behind[i + c] - x.colour[c] * 255) > 60))));
+        covered = struck(covered.map((i) => Math.floor(i / 4 / w)), rows, x.size * scale) ? 0 : covered.length;
       }
       const f = found.get(x.key) ?? { x, at: new Map() };
       // "away": outside the frame or exactly under another text, so this moment says nothing about it.
