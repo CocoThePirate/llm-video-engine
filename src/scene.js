@@ -841,16 +841,40 @@ function lateKeys({ nodes, cam, dur }) {
   return [...first.values()].filter(({ at, end }) => at > end + Math.max(0.5, end * 0.1)).slice(0, 4).map(({ at, name, end, what }) => `${name} has a key at ${num(at)}s, but ${what} ends at ${end}s, so it never gets there`);
 }
 
-/** The boxes of an element's parts that nothing shows through: not outlines, veils, round shapes or the space between parts. */
-function solidBoxes(node, t, m, out, front) {
-  if (out.length > 2000) return;
-  const lt = localTime(node.spec, t), p = propsAt(node, lt);
-  if (p.o < 0.9) return;
-  if (node.children) { for (const c of node.children) if (showsAt(c, lt)) solidBoxes(c, lt, mul(m, matrixOf(propsAt(c, localTime(c.spec, lt)))), out, front); return; }
+/** Whether a point lies inside an element that is drawn with the matrix `m`. Its outline is worked out when first asked for. */
+function insideOf(node, p, m, box) {
+  const { type } = node, ring = (a, b) => Array.from({ length: 32 }, (_, i) => [a * Math.cos((i * Math.PI) / 16), b * Math.sin((i * Math.PI) / 16)]);
+  const trace = () => {
+    if (type === 'rect') return [[[-p.w / 2, -p.h / 2], [p.w / 2, -p.h / 2], [p.w / 2, p.h / 2], [-p.w / 2, p.h / 2]]];
+    if (type === 'circle') return [ring(p.r, p.r)];
+    if (type === 'ellipse') return [ring(p.w / 2, p.h / 2)];
+    return type === 'line' ? [p.pts] : (typeof p.d === 'string' ? parsePath(p.d) : p.d.subs).map((s) => tracePath({ subs: [s] }));
+  };
+  let rings;
+  return (x, y) => {
+    if (x < box[0] || x > box[2] || y < box[1] || y > box[3]) return false;
+    rings ??= trace().map((r) => r.map(([a, b]) => [m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5]]));
+    let winding = 0;
+    for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const [ax, ay] = r[j], [bx, by] = r[i];
+      if (ay <= y !== by <= y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) winding += by > ay ? 1 : -1;
+    }
+    return winding !== 0;
+  };
+}
+
+/** The parts of an element that nothing shows through: not outlines and veils. */
+function solidParts(node, t, m, out = []) {
+  if (out.length > 2000) return out;
+  const { type } = node, lt = localTime(node.spec, t), p = propsAt(node, lt);
+  if (p.o < 0.9) return out;
+  if (node.children) { for (const c of node.children) if (showsAt(c, lt)) solidParts(c, lt, mul(m, matrixOf(propsAt(c, localTime(c.spec, lt)))), out); return out; }
+  if (type === 'text' || p.fill === 'none' || (type === 'line' && (!node.spec.closed || p.fill === undefined)) || (type === 'path' && p.fill === undefined && p.stroke !== undefined)) return out;
   const parts = p.fill === undefined ? ['#fff'] : paintParts(p.fill).filter((v) => v === 'none' || parseColor(v));
-  if (!['rect', 'path'].includes(node.type) || p.fill === 'none' || (node.type === 'path' && p.fill === undefined && p.stroke !== undefined) || !parts.every((v) => v !== 'none' && parseColor(v)[3] >= 0.9)) return;
+  if (!parts.every((v) => v !== 'none' && parseColor(v)[3] >= 0.9)) return out;
   const box = bounds(node, p, m);
-  if (box) out.push({ box, front });
+  if (box) out.push({ box, has: insideOf(node, p, m, box) });
+  return out;
 }
 
 /**
@@ -865,27 +889,37 @@ function shortBackdrops(scene) {
     for (let i = 0; shapes.length && i < 40; i++) {
       const t = Math.min((world.length * i) / 39, world.length - 0.001), camera = cameraFor(world.camera, t);
       if (!camera) continue;
-      const boxOf = (n) => { const p = propsAt(n, localTime(n.spec, t)), cam = camera(p.depth), own = matrixOf(p); return { p, cam, rest: bounds(n, p, own), box: bounds(n, p, cam ? mul(cam.m, own) : own) }; };
+      let solid;
+      const solids = () => (solid ??= world.nodes.flatMap((o, at) => { if (!showsAt(o, t)) return []; const p = propsAt(o, localTime(o.spec, t)), c = camera(p.depth), own = matrixOf(p); return solidParts(o, t, c ? mul(c.m, own) : own).map((s) => ({ ...s, at })); }));
       for (const n of shapes) {
         if (!showsAt(n, t)) continue;
-        const { p, cam, rest, box: b } = boxOf(n);
-        if (!cam || p.o < 0.1 || !rest || !b) continue;
-        // The width that reaches both sides of the frame at this moment, also when the camera has left the element behind.
-        if (n.type === 'rect' && n.spec.left === undefined && b[2] > b[0]) need.set(n.where, Math.max(need.get(n.where) ?? 0, (p.w * 2 * Math.max((b[0] + b[2]) / 2, W - (b[0] + b[2]) / 2)) / (b[2] - b[0])));
-        if (b[0] > W || b[2] < 0 || b[1] > H || b[3] < 0 || (typeof p.fill === 'string' && p.fill === world.paint(t))) continue;
+        const p = propsAt(n, localTime(n.spec, t)), cam = camera(p.depth), own = matrixOf(p), rest = cam && p.o >= 0.1 && bounds(n, p, own);
+        if (!rest) continue;
         const [left, top, right, bottom] = [rest[0] <= 1, rest[1] <= 1, rest[2] >= W - 1, rest[3] >= H - 1];
         if (!(left && right && (top || bottom)) && !(top && bottom && (left || right))) continue;
+        const m = mul(cam.m, own), b = bounds(n, p, m), away = b[0] > W || b[2] < 0; // away: the camera has left it behind
+        if (b[1] > H || b[3] < 0 || (typeof p.fill === 'string' && p.fill === world.paint(t))) continue;
         const seen = [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(W, b[2]), Math.min(H, b[3])];
-        const gaps = [[left && b[0] > W * 0.01, [0, seen[1], b[0], seen[3]], 'wider'], [right && b[2] < W * 0.99, [b[2], seen[1], W, seen[3]], 'wider'], [top && b[1] > H * 0.01, [seen[0], 0, seen[2], b[1]], 'taller'], [bottom && b[3] < H * 0.99, [seen[0], b[3], seen[2], H], 'taller']].filter(([open]) => open);
+        const gaps = [[left && b[0] > W * 0.01, [0, seen[1], Math.min(W, b[0]), seen[3]], 'wider', -1], [right && b[2] < W * 0.99, [Math.max(0, b[2]), seen[1], W, seen[3]], 'wider', 1], [!away && top && b[1] > H * 0.01, [seen[0], 0, seen[2], b[1]], 'taller', -1], [!away && bottom && b[3] < H * 0.99, [seen[0], b[3], seen[2], H], 'taller', 1]].filter(([open]) => open);
         if (!gaps.length) continue;
-        const others = [];
-        world.nodes.forEach((o, at) => { if (o !== n && showsAt(o, t)) { const { p: q, cam: c } = boxOf(o), own = matrixOf(q); solidBoxes(o, t, c ? mul(c.m, own) : own, others, at > world.nodes.indexOf(n) || (left && right && top && bottom)); } });
         // Several elements may fill a gap together, such as a wall and its floor.
-        const fill = others.filter((x) => x.front || !inside(seen, x.box)).map((x) => x.box), grid = Array.from({ length: 12 }, (_, k) => (k + 0.5) / 12);
-        const open = gaps.filter(([, [x0, y0, x1, y1]]) => grid.some((u) => grid.some((v) => { const x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * v; return !fill.some((f) => x >= f[0] - 2 && x <= f[2] + 2 && y >= f[1] - 2 && y <= f[3] + 2); })));
-        if (!open.length) continue;
+        const at = world.nodes.indexOf(n), fill = solids().filter((x) => x.at !== at && (x.at > at || (left && right && top && bottom) || !inside(seen, x.box))), has = insideOf(n, p, m, b), open = [];
+        for (const [, [x0, y0, x1, y1], way, dir] of gaps) {
+          const side = way === 'wider', near = fill.filter((f) => f.box[0] <= x1 && f.box[2] >= x0 && f.box[1] <= y1 && f.box[3] >= y0);
+          const point = (along, across) => (side ? [x0 + (x1 - x0) * along, y0 + (y1 - y0) * across] : [x0 + (x1 - x0) * across, y0 + (y1 - y0) * along]);
+          // Hills are lower at their end than in the middle: what follows need only be as high as they are there.
+          const edge = side ? (dir > 0 ? b[2] - (b[2] - b[0]) * 0.02 : b[0] + (b[2] - b[0]) * 0.02) : dir > 0 ? b[3] - (b[3] - b[1]) * 0.02 : b[1] + (b[3] - b[1]) * 0.02;
+          const lines = Array.from({ length: 12 }, (_, k) => (k + 0.5) / 12), own = lines.filter((v) => { const [x, y] = point(0, v); return side ? has(edge, y) : has(x, edge); }), across = own.length ? own : lines;
+          const free = Array.from({ length: 24 }, (_, k) => k).filter((k) => across.filter((v) => { const [x, y] = point((k + 0.5) / 24, v); return !near.some((f) => f.has(x, y)); }).length > across.length * 0.2);
+          if (!free.length) continue;
+          open.push(way);
+          // The width that reaches the far end of what is open, also when the camera has left the element behind.
+          const far = x0 + ((x1 - x0) * (dir > 0 ? free.at(-1) + 1 : free[0])) / 24;
+          if (side && n.type === 'rect' && n.spec.left === undefined && b[2] > b[0]) need.set(n.where, Math.max(need.get(n.where) ?? 0, (p.w * 2 * Math.abs(far - (b[0] + b[2]) / 2)) / (b[2] - b[0])));
+        }
+        if (away || !open.length) continue;
         const f = found.get(n.where) ?? { name: n.spec.id ? `"${n.spec.id}"` : n.where, where: n.where, at: world.from + t, ways: new Set() };
-        for (const [, , way] of open) f.ways.add(way);
+        for (const way of open) f.ways.add(way);
         found.set(n.where, f);
       }
     }

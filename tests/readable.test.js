@@ -59,6 +59,21 @@ test('a panel that comes and goes, and pages laid over each other, raise no note
   assert.match((await check(20, [text('Title', 360), { t: 'rect', x: 500, y: 360, w: 200, h: 200, fill: '#fff', in: 'pop 1 0.3' }, text('More', 600, { in: 'fade 3' })])).join(), /"Title" is partly covered/);
 });
 
+test('a text is judged by the time it can be seen: before the next page, or after it is revealed', async () => {
+  const text = (words, y, more) => ({ t: 'text', text: words, x: 640, y, size: 60, weight: 700, ...more }), check = (dur, el, bg = '#123') => hardToRead(compileScene({ dur, bg, el })), card = (more) => ({ t: 'rect', x: 640, y: 360, w: 500, h: 160, fill: '#f80', ...more });
+  for (const x of [1, 3, 5.3, 6, 8, 9]) assert.deepEqual(await check(10, [text('What is the capital?', 150), text('Paris', 360), card({ out: `fade ${x} 0.4` })]), [], `revealed at ${x}`);
+  assert.deepEqual(await check(10, [text('Paris', 360), card({ k: { 6: { x: 640 }, 7: { x: 1800 } } })]), []);
+  assert.match((await check(10, [text('Paris', 360, { fill: '#1a2b3c' }), card({ out: 'fade 6 0.4' })])).join(), /"Paris" is hard to read/);
+  assert.match((await check(10, [text('Paris', 360), card()])).join(), /"Paris" is partly covered/);
+  const page = (i, fill = '#123') => ({ t: 'rect', x: 640, y: 360, w: 1280, h: 720, fill, ...(i && { in: `fade ${i} 0.3` }) });
+  for (const dur of [12, 20, 30, 60]) {
+    assert.match((await check(dur, [text('Our year', 360, { fill: '#f4f0e0' }), page(3), text('The rest', 150, { in: 'fade 3.3 0.3' })], '#fff')).join(), /^text "Our year" is hard to read/, `${dur} s`);
+    assert.match((await check(dur, [text('Our year', 360), { ...card({ x: 500, w: 200 }) }, page(3), text('The rest', 150, { in: 'fade 3.3 0.3' })])).join(), /^text "Our year" is partly covered/, `${dur} s`);
+  }
+  const slides = await check(32, Array.from({ length: 8 }, (_, i) => [page(i * 4, '#fff'), text(`Slide ${i}`, 360, { fill: i % 2 ? '#123' : '#f4f0e0', ...(i && { in: `fade ${i * 4 + 0.3} 0.3` }) })]).flat());
+  assert.deepEqual(slides.map((n) => /"(.*?)" is hard/.exec(n)?.[1]), ['Slide 0', 'Slide 2', 'Slide 4', 'Slide 6']);
+});
+
 test('the check ends in time on a scene that is slow to draw', async () => {
   const scene = compileScene({ dur: 30, bg: '#123', el: Array.from({ length: 12 }, (_, i) => ({ t: 'text', text: `Word ${i}`, x: 640, y: 40 + i * 55, size: 40, glow: '20 #0ff', in: `fade ${i}` })) }), start = performance.now();
   await hardToRead(scene, 1); assert.ok(performance.now() - start < 1500);

@@ -39,7 +39,10 @@ export function parsePreset(value, where, problems) {
     problems.push(`${where} must be "name start duration", e.g. "pop 0.5 0.4", and may end with an ease, e.g. "draw 0.5 3 lin"; names: ${PRESETS.join(', ')}; eases: ${Object.keys(EASES).join(', ')}`);
     return null;
   }
-  return { name, start, length, curve: EASES[ease] ?? CURVES[name] ?? out3 };
+  if (name === 'type' && ease !== undefined) { problems.push(`${where}: letters of "type" appear evenly, so it takes no ease`); return null; }
+  const given = EASES[ease], curve = given ?? CURVES[name] ?? out3;
+  // A given ease means the same on the way out as in a key: "in" starts slowly. u runs backwards there.
+  return { name, start, length, curve, leave: given ? (u) => 1 - given(1 - u) : curve };
 }
 
 /** Apply presets to props; returns false when the element is not on screen. */
@@ -52,7 +55,7 @@ export function applyPresets(p, enter, exit, t, delay = 0) {
   if (exit) {
     const u = 1 - (t - exit.start - delay) / exit.length;
     if (u <= 0) return false;
-    if (u < 1) FX[exit.name](p, u, -1, exit.curve(u));
+    if (u < 1) FX[exit.name](p, u, -1, exit.leave(u));
   }
   return true;
 }

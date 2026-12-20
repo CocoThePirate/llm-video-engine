@@ -25,8 +25,14 @@ test('a preset can be given an ease, so a drawn line keeps pace with what moves 
     assert.equal(at({ t: 'rect', w: 50, h: 50, in: 'rise 0 4' }, t), at({ t: 'rect', w: 50, h: 50, in: 'rise 0 4 out3' }, t));
   }
   // Eases that overshoot or stand still must not give opacities, blurs or sizes that cannot be drawn.
-  for (const name of PRESETS) for (const ease of Object.keys(EASES)) for (const t of [0.1, 0.5, 1.3, 2.9, 3.5]) assert.doesNotMatch(at({ t: 'rect', x: 300, y: 300, w: 80, h: 80, stroke: '#fff', in: `${name} 0 2 ${ease}`, out: `${name} 2.5 2 ${ease}` }, t), /NaN|Infinity|(opacity|stdDeviation)="-/, `${name} ${ease} ${t}`);
+  for (const name of PRESETS.filter((x) => x !== 'type')) for (const ease of Object.keys(EASES)) for (const t of [0.1, 0.5, 1.3, 2.9, 3.5]) assert.doesNotMatch(at({ t: 'rect', x: 300, y: 300, w: 80, h: 80, stroke: '#fff', in: `${name} 0 2 ${ease}`, out: `${name} 2.5 2 ${ease}` }, t), /NaN|Infinity|(opacity|stdDeviation)="-/, `${name} ${ease} ${t}`);
   assert.throws(() => at({ t: 'rect', w: 5, h: 5, in: 'pop 0 1 quick' }, 1), /may end with an ease/);
+  assert.throws(() => at({ t: 'text', text: 'abc', in: 'type 0 1 in' }, 1), /takes no ease/);
+  // On the way out an ease means the same as in a key.
+  for (const e of ['in', 'out', 'in3', 'expo', 'hold']) for (const t of [1.2, 1.5, 1.8]) {
+    const box = { t: 'rect', x: 300, y: 300, w: 80, h: 80 }, opacity = (el) => Number(/ opacity="([\d.]+)"/.exec(at(el, t))?.[1] ?? 1);
+    assert.ok(Math.abs(opacity({ ...box, out: `fade 1 1 ${e}` }) - opacity({ ...box, k: { 1: { o: 1 }, 2: { o: 0, e } } })) < 0.002, `${e} ${t}`);
+  }
 });
 
 test('rep: spacing, delay, grid and repeatable scatter', () => {

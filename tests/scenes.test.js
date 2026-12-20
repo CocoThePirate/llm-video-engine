@@ -136,6 +136,18 @@ test('scenery that goes on in another element is not reported', () => {
   for (const front of [wall('tint', 320, { fill: '#00000022', depth: 0 }), wall('frame', 320, { fill: 'none', stroke: '#fff', sw: 8, depth: 0 }), wall('vignette', 320, { fill: 'rad #0000 #000', depth: 0 }), { t: 'group', x: 0, y: 300, el: [{ t: 'rect', w: 20, h: 120 }, { t: 'rect', x: 1200, w: 20, h: 120 }] }, { t: 'line', pts: [[0, 0], [1300, 360]], stroke: '#fff', sw: 4 }]) assert.match(notes([grass, front], pan).join(), /^"grass" ends/, front.id ?? front.t);
 });
 
+test('what goes on beside ground is judged by its shape, and the width by what is really open', () => {
+  const ground = { t: 'rect', id: 'ground', x: 640, base: 720, w: 1300, h: 140, fill: '#2a2' }, green = { fill: '#2a2' };
+  const notes = (el, cam) => compileScene({ dur: 4, bg: '#8cf', el, cam }).warnings, pan = (x) => ({ k: { 0: { x: 640 }, 4: { x, e: 'lin' } } }), width = (list) => Number(/w at least (\d+)/.exec(list[0])?.[1]);
+  for (const next of [{ t: 'line', closed: true, pts: [[1280, 580], [1700, 520], [3000, 580], [3000, 720], [1280, 720]] }, { t: 'path', d: 'M1280 580Q1700 480 3000 580V720H1280Z' }, { t: 'ellipse', x: 2100, y: 900, w: 2600, h: 1300 }, { t: 'circle', r: 1500, x: 2300, y: 1500 }]) assert.deepEqual(notes([ground, { ...green, ...next }], pan(1800)), [], next.t);
+  const hill = (x) => ({ t: 'path', id: `hill ${x}`, x, y: 0, d: 'M0 600Q640 400 1280 600V720H0Z', ...green });
+  assert.deepEqual(notes([hill(0), hill(1280)], pan(1800)), []); assert.match(notes([hill(0)], pan(1800)).join(), /^"hill 0" ends/);
+  for (const next of [{ t: 'path', d: 'M1280 720L2400 400L3600 720Z' }, { t: 'line', pts: [[1280, 580], [3000, 580], [3000, 720], [1280, 720]] }]) assert.match(notes([ground, { ...green, ...next }], pan(1800)).join(), /^"ground" ends/, next.t);
+  // Up and away, then far to the side: there the ground is out of sight.
+  const up = width(notes([ground], { k: { 0: { x: 640, y: 360 }, 1: { x: 940, y: 360, e: 'lin' }, 2: { x: 940, y: -2000, e: 'lin' }, 4: { x: 9000, y: -2000, e: 'lin' } } })); assert.ok(up >= 1860 && up < 2100, `${up}`);
+  const gap = [ground, { ...ground, id: 'next', x: 1390 + 4000, w: 8000 }], near = width(notes(gap, pan(6000))); assert.ok(near >= 1480 && near < 1800, `${near}`);
+  assert.deepEqual(notes([{ ...ground, w: near }, gap[1]], pan(6000)), []);
+});
 test('brief elements in a long video are not said to be missing', () => {
   const captions = Array.from({ length: 725 }, (_, i) => ({ t: 'text', text: `Word ${i}`, x: 320, y: 180, size: 40, show: [i * 0.4 + 0.05, i * 0.4 + 0.45] }));
   assert.deepEqual(compileScene({ size, dur: 290, el: captions }).warnings, []);

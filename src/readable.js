@@ -44,15 +44,16 @@ export async function hardToRead(scene, budget = 4000) {
   };
   const times = new Map(), shown = new Map(), found = new Map(), done = new Set();
   // Coarse first, then finer: with many busy shapes this takes long, and later texts must not be the ones left out.
-  for (const step of [8, 4, 2, 1]) for (let i = 0, n = 0; i < samples; i += step) {
-    const t = (dur * (i + 0.5)) / samples;
+  for (const step of [8, 4, 2, 1]) for (let j = 0, n = 0, count = Math.ceil(samples / step); j < count; j++) {
+    // Jumping about, so that moments left out for lack of time are spread over the whole video.
+    const t = (dur * (((j * 7919) % count) * step + 0.5)) / samples;
     if (shown.has(t) || (step < 8 && performance.now() - began > budget * 0.3)) continue;
     shown.set(t, textsAt(t).map((x) => x.key));
     for (const key of shown.get(t)) times.has(key) ? times.get(key).push(t) : times.set(key, [t]);
     if (++n % 40 === 0) await new Promise((resolve) => setImmediate(resolve));
   }
-  const first = new Map();
-  for (const [key, list] of times) { list.sort((a, b) => a - b); first.set(key, list[Math.min(1, list.length - 1)]); times.set(key, [0.5, 0.15, 0.85].map((q) => list[Math.floor(q * list.length)])); }
+  const lists = new Map();
+  for (const [key, list] of times) { list.sort((a, b) => a - b); lists.set(key, list); times.set(key, [0.5, 0.15, 0.85].map((q) => list[Math.floor(q * list.length)])); }
   // Every text gets one look before any gets a second. Each time, the moment with the most texts still waiting is taken.
   const plan = [], looks = new Map([...times.keys()].map((key) => [key, 0]));
   for (let round = 0; round < 3; round++) {
@@ -97,14 +98,14 @@ export async function hardToRead(scene, budget = 4000) {
       }
       let ink = 0, lost = 0, covered = 0;
       for (const c of cells.values()) { ink += c.ink; if (c.clear < c.ink * 0.12) lost += c.ink; }
-      if (ink < 20) continue;
-      if (hidden.length / ink > 0.15) {
+      if (ink >= 20 && hidden.length / ink > 0.15) {
         bright ??= await draw(recolour(svg, 'fill="#f0f"'));
         // On something as pink as the bright text, only the text's own colour can tell.
         covered = hidden.filter((i) => same(bright, behind, i) && (behind[i] < 195 || behind[i + 1] > 60 || behind[i + 2] < 195 || (x.colour && [0, 1, 2].some((c) => Math.abs(behind[i + c] - x.colour[c] * 255) > 60)))).length;
       }
       const f = found.get(x.key) ?? { x, at: new Map() };
-      f.at.set(t, covered / ink > 0.97 ? 'gone' : covered / ink > 0.15 ? 'covered' : lost / ink > 0.2 ? 'lost' : 'clear');
+      // "away": outside the frame or exactly under another text, so this moment says nothing about it.
+      f.at.set(t, ink < 20 ? 'away' : covered / ink > 0.97 ? 'gone' : covered / ink > 0.15 ? 'covered' : lost / ink > 0.2 ? 'lost' : 'clear');
       found.set(x.key, f);
     }
   };
@@ -112,19 +113,36 @@ export async function hardToRead(scene, budget = 4000) {
   // The moments above suit many texts at once, so one text may have been met just when something lay over it.
   // A text that looked bad is judged by moments of its own, spread over the time it is there.
   const notes = new Set();
+  let unseen = 12; // texts not met at all so far that are looked for
   for (const [key, { x, at }] of found) {
     if (notes.size === 4) break;
-    if ([...at.values()].every((v) => v === 'clear')) continue;
-    if ([...at.values()].includes('gone')) {
-      await look(first.get(key));
-      if (!at.has(first.get(key))) continue;
-      // Readable at first and hidden completely later: the next page was laid over it.
-      if (at.get(first.get(key)) !== 'gone') for (const [t, v] of at) if (v === 'gone') at.delete(t);
+    const met = new Set(at.values()), out = met.has('gone') || met.has('away');
+    if (!met.has('gone') && !met.has('covered') && !met.has('lost') && (met.has('clear') || unseen-- <= 0)) continue;
+    let span = lists.get(key);
+    const last = span.length - 1, gone = (i) => ['gone', 'away'].includes(at.get(span[i])), index = (q) => Math.floor(q * span.length), lookAt = async (list) => { for (const i of list) await look(span[i]); };
+    let never = false;
+    if (out) {
+      // Something hides all of it for a while: the next page is laid over it, or a card has yet to uncover it.
+      // That is meant, so only the time it can be seen counts. It is found from five looks and then by halving.
+      const five = [...new Set([Math.min(1, last), index(0.15), index(0.5), index(0.85), Math.max(0, last - 1)])].sort((a, b) => a - b);
+      await lookAt(five);
+      const known = five.filter((i) => at.has(span[i])), seen = known.filter((i) => !gone(i));
+      if (!known.length || performance.now() - began > budget) continue;
+      never = !seen.length;
+      if (!never) {
+        const ends = [];
+        for (const [inside, outside] of [[seen[0], known.filter((i) => i < seen[0]).at(-1)], [seen.at(-1), known.find((i) => i > seen.at(-1))]]) {
+          let [a, b] = [inside, outside ?? inside];
+          for (let n = 0; n < 4 && Math.abs(a - b) > 1; n++) { const mid = (a + b) >> 1; await look(span[mid]); if (at.has(span[mid]) && !gone(mid)) a = mid; else b = mid; }
+          ends.push(outside === undefined ? (ends.length ? last : 0) : a);
+        }
+        span = span.slice(ends[0], ends[1] + 1);
+      }
     }
-    const left = (v) => v !== undefined && (v !== 'gone' || at.get(first.get(key)) === 'gone');
-    for (const t of times.get(key)) await look(t);
-    const own = times.get(key).filter((t) => left(at.get(t))), bad = own.filter((t) => at.get(t) !== 'clear').sort((a, b) => a - b);
-    if (!bad.length || bad.length <= own.length / 2) continue;
+    const own = [...new Set([0.15, 0.5, 0.85].map((q) => span[Math.floor(q * span.length)]))];
+    for (const t of own) await look(t);
+    const judged = own.filter((t) => at.has(t) && at.get(t) !== 'away' && (never || at.get(t) !== 'gone')), bad = judged.filter((t) => at.get(t) !== 'clear');
+    if (!bad.length || bad.length <= judged.length / 2) continue;
     const over = bad.filter((t) => at.get(t) !== 'lost').length > (bad.length - 1) / 2;
     notes.add(`text "${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}" ${over ? `is partly covered by something drawn after it at ${bad[0].toFixed(1)}s` : `is hard to read at ${bad[0].toFixed(1)}s, because its colour is close to what is behind it`}`);
   }
