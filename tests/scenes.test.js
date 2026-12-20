@@ -55,6 +55,14 @@ test('notes know about scenes', async () => {
   assert.match((await hardToRead(make([{ dur: 9, el: [text('Fine')] }, { dur: 2, bg: '#fff', el: [text('Lost')] }, { dur: 9, el: [text('Good')] }]))).join(), /^text "Lost" is hard to read/);
 });
 
+test('a brief overlap is judged the same in a short and in a long video', () => {
+  const pass = (seconds) => [{ t: 'text', text: 'Standing', x: 320, y: 180, size: 40 }, { t: 'text', text: 'Passing', x: 320, size: 40, k: { 0: { y: 60 }, 1: { y: 60 }, 1.01: { y: 190, e: 'lin' }, [1 + seconds]: { y: 190 }, [1.01 + seconds]: { y: 320, e: 'lin' } } }];
+  for (const [seconds, noted] of [[0.2, false], [0.7, true]]) for (const before of [1, 7.3, 15, ...Array.from({ length: 12 }, (_, i) => 20 + i * 1.3)]) {
+    const { warnings } = make([{ dur: before }, { dur: 4, in: 'cut', el: pass(seconds) }]);
+    assert.equal(warnings.length, noted ? 1 : 0, `${seconds}s after ${before}s: ${warnings}`);
+  }
+});
+
 test('lines of text that touch the next text are reported', () => {
   const two = (y) => compileScene({ dur: 3, el: [{ t: 'text', text: '2. Pour the water over the tea', size: 56, weight: 700, x: 840, y: 340, wrap: 620 }, { t: 'text', text: 'Pour it over the leaves and cover the pot.', size: 34, x: 840, y, wrap: 560 }] }).warnings;
   assert.match(two(420).join(), /overlap/); assert.deepEqual(two(450), []);

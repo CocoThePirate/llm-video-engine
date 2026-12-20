@@ -826,7 +826,8 @@ function lateKeys({ nodes, cam, dur }) {
 }
 
 function audit(scene) {
-  const { W, H, dur } = scene, samples = 60, clipped = new Map(), overlaps = new Map(), seen = new Set();
+  // Looks are at most 0.13 s apart up to 40 s, so a note does not depend on how long the rest of the video is.
+  const { W, H, dur } = scene, samples = Math.min(300, Math.max(60, Math.ceil(dur * 7.5))), clipped = new Map(), overlaps = new Map(), seen = new Set();
   const name = (x) => `"${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}"`;
   for (let i = 0; i < samples; i++) {
     const canvas = [W, H];
@@ -856,7 +857,7 @@ function audit(scene) {
   for (const t of ownMoments(scene)) { const canvas = [W, H]; canvas.seen = seen; renderSvg(scene, t, 1, canvas); }
   const out = [];
   for (const { seen: n, cut, worst, x } of clipped.values()) if (cut >= n / 2) out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
-  for (const [pair, o] of overlaps) if ((o.count * dur) / samples > 0.3) out.push(`texts ${pair} overlap from about ${o.from.toFixed(1)}s`);
+  for (const [pair, o] of overlaps) if (o.count > 1 && (o.count * dur) / samples > 0.3) out.push(`texts ${pair} overlap from about ${o.from.toFixed(1)}s`);
   // Copies made by rep or use share one original, which counts as shown when any copy is. Children
   // are only listed when their parent shows, because otherwise the parent is the thing to fix.
   const shown = new Map(), visited = new Set();
