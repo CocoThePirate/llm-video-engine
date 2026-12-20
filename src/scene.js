@@ -461,11 +461,21 @@ function onScreen(box, m, canvas, pad = 0) {
  */
 function filterBox(box, m, canvas, reach, pad) {
   const b = mapBox(box, m), det = m[0] * m[3] - m[1] * m[2];
-  if ((b[2] - b[0] <= canvas[0] * 2 && b[3] - b[1] <= canvas[1] * 2) || Math.abs(det) < 1e-9) return box;
+  if ((b[2] - b[0] <= canvas[0] * 1.9 && b[3] - b[1] <= canvas[1] * 1.9) || Math.abs(det) < 1e-9) return box;
   const back = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
   const margin = Math.min(reach * zoomOf(m) + 2, Math.max(...canvas) / 2) + pad;
   const v = mapBox(grow([0, 0, canvas[0], canvas[1]], margin), back);
   return [Math.max(box[0], v[0]), Math.max(box[1], v[1]), Math.min(box[2], v[2]), Math.min(box[3], v[3])];
+}
+
+/**
+ * A see-through group is drawn on a layer of its own that starts at the group's far edge. resvg panics
+ * when something inside then lies more than two frames from that edge, even if it is in view. A filter
+ * that changes nothing limits the layer to the visible part.
+ */
+function layerLimit(box, m, canvas, pad, defs) {
+  const cut = filterBox(box, m, canvas, 0, pad);
+  return cut === box ? '' : ` filter="${defs.add(`<filter id="ID" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${num(cut[0])}" y="${num(cut[1])}" width="${num(cut[2] - cut[0])}" height="${num(cut[3] - cut[1])}"><feOffset dx="0" dy="0"/></filter>`)}"`;
 }
 
 function outline(type, p) {
@@ -700,7 +710,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   if (p.skew) tf += `skewX(${num(p.skew)})`;
   if (sx !== 1 || sy !== 1) tf += `scale(${num(sx)} ${num(sy)})`;
   if (p.px || p.py) tf += `translate(${num(-p.px)} ${num(-p.py)})`;
-  return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, filterBox(box, full, canvas, effectReach(p), pad))}>${inner}</g>`, box: mapBox(box, local) };
+  return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, filterBox(box, full, canvas, effectReach(p), pad)) || (p.o < 0.999 && (node.children || node.pieces) ? layerLimit(box, full, canvas, pad, defs) : '')}>${inner}</g>`, box: mapBox(box, local) };
 }
 
 function renderSvg(scene, t, scale = 1, canvas = [scene.W * scale, scene.H * scale]) {

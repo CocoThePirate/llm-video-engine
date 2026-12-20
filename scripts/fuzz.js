@@ -23,7 +23,7 @@ const colour = () => pick(['#f80', '#123456', '#0f08', 'none', 'lin 90 #f00 #00f
 const preset = () => `${pick('fade pop rise drop left right zoom spin blur grow draw type'.split(' '))} ${between(0, 3)} ${between(0, 1.5)}`;
 // Values that usually make sense, so most scenes get as far as drawing.
 const sensible = {
-  x: () => between(-5000, 5000), y: () => between(-5000, 5000), s: () => between(-3, 8), sx: () => between(-2, 3), sy: () => between(-2, 3), rot: () => between(-720, 720), skew: () => between(-80, 80), px: () => between(-300, 300), o: () => between(0, 1),
+  x: () => between(-5000, 5000), y: () => between(-5000, 5000), s: () => (rnd() < 0.2 ? between(-90, 90) : between(-3, 8)), sx: () => between(-2, 3), sy: () => between(-2, 3), rot: () => between(-720, 720), skew: () => between(-80, 80), px: () => between(-300, 300), o: () => between(0, 1),
   spin: () => between(-400, 400), fill: colour, stroke: colour, sw: () => between(0, 60), glow: () => `${between(0, 60)} ${pick(['#fff', '#f80'])}`, shadow: () => `${between(-40, 40)} ${between(-40, 40)} ${between(0, 30)} #0008`, blur: () => between(0, 60),
   trim: () => between(-0.2, 1.2), dash: () => pick(['4', '10 6', '1 2 3', '0 0']), in: preset, out: preset, fall: () => ({ floor: between(-200, 900), bounce: between(0, 0.95), squash: between(0, 0.8) }),
   rep: () => ({ n: Math.ceil(rnd() * 12), x: between(-200, 200), rot: between(-90, 90), s: between(0.3, 1.5), at: between(0, 0.5), jit: [between(0, 900), between(0, 900), between(0, 2)], ...(rnd() < 0.3 && { n: 2, vals: pick([{ x: [between(0, 900), 5] }, { $a: [1, 2] }, { $a: ['#f80', 'x'], y: [1, 2] }]) }) }),

@@ -137,3 +137,14 @@ test('placeholder values that cannot be written as text are refused', () => {
   for (const v of [null, {}, { a: 1 }, true]) assert.throws(() => svg(card(v), 0), /rep.vals.\$deg must list text, numbers/, JSON.stringify(v));
   assert.ok(svg(card(0), 0).includes('>0°<'));
 });
+
+test('a see-through group with one huge member does not crash the renderer, and looks right', () => {
+  for (const size of [[128, 72], [320, 180]]) for (const s of [5, 20, 65, 400]) for (const x of [0.1, 0.5, 0.9]) for (const fx of [{ shadow: '-4 3 2 #0008' }, { o: 0.5 }, { glow: '4' }]) {
+    const el = [{ t: 'ellipse', w: 60, h: 20, s, fill: '#00f' }, { t: 'group', x: size[0] * x - size[0] / 2, ...fx, el: [{ t: 'circle', r: 8 }, { t: 'circle', r: 5, x: 9, o: 0.7 }] }];
+    draw(svg({ t: 'group', x: size[0] / 2, y: size[1] / 2, o: 0.8, el }, 0, { size }));
+  }
+  // The same scene with and without the huge member's overhang: the visible part must match.
+  const picture = (w) => draw(svg({ t: 'group', x: 160, y: 90, o: 0.5, el: [{ t: 'rect', w, h: 400, fill: '#08f' }, { t: 'circle', r: 30, glow: '6 #f80' }] }, 0)).pixels, a = picture(400), b = picture(9000);
+  let worst = 0; for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+  assert.ok(worst <= 2, `differs by ${worst}`);
+});
