@@ -195,6 +195,7 @@ function compileElement(spec, where, ctx) {
   const ready = !problems.length && node.weight <= LIMITS.shapes;
   if (spec.trail < 0 || spec.trail > 2) problems.push(`${name}.trail is the length of its tail in seconds, 0 to 2, e.g. 0.2`);
   node.trail = spec.trail;
+  node.holds = Object.entries(spec.k ?? {}).filter(([, key]) => key?.e === 'hold').map(([time]) => Number(time)).filter(Number.isFinite);
   if (spec.fly !== undefined) {
     node.fly = parseFly(spec.fly, name, problems);
     node.trail ??= node.fly?.trail;
@@ -227,11 +228,12 @@ function compileElement(spec, where, ctx) {
     const from = pointAt(String(spec.along), 0);
     if ((spec.x || spec.y) && Math.hypot(from.x - (spec.x ?? 0), from.y - (spec.y ?? 0)) < 3) ctx.notes.push(`${called}: "along" is added to x and y, so this path starts at twice its position; leave out x and y, or start the path at 0 0`);
   }
-  if (spec.at > 0 && node.enter?.start > 0 && spec.at + node.enter.start >= ctx.dur) node.late = num(spec.at + node.enter.start);
+  const lasts = where.startsWith('defs.') ? ctx.longest ?? ctx.dur : ctx.dur;
+  if (spec.at > 0 && node.enter?.start > 0 && spec.at + node.enter.start >= lasts) node.late = num(spec.at + node.enter.start);
   if (spec.loop > 0) {
     const late = Math.max(0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite)), once = (note) => { if (!ctx.oneKey.has(`${where} loop`)) ctx.notes.push(note); ctx.oneKey.add(`${where} loop`); };
     if (node.enter?.start >= spec.loop) once(`${called} loops every ${spec.loop}s, but its "in" starts ${node.enter.start}s into each round, so it is never seen; "in" counts from "at", so start it at 0`);
-    else if (ready && spec.k && spec.loop < ctx.dur - (spec.at ?? 0) - 0.1 && node.enter && node.enter.length >= 0.3 && !node.exit && !node.flight && !node.fall && !['type', 'draw'].includes(node.enter.name)) {
+    else if (ready && spec.k && spec.loop < lasts - (spec.at ?? 0) - 0.1 && node.enter && node.enter.length >= 0.3 && !node.exit && !node.flight && !node.fall && !['type', 'draw'].includes(node.enter.name)) {
       // A beating heart with a fade in would fade in at every beat. Rain, which ends elsewhere than it starts, may.
       const [a, b] = [propsAt(node, 0), propsAt(node, spec.loop - 1e-6)];
       if (Math.hypot(a.x - b.x, a.y - b.y) < 20 && ['s', 'sx', 'sy', 'o'].every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.1) && b.o > 0.3) once(`${called} comes in again every ${spec.loop}s, because "loop" repeats its "in" too; put the "in" on a group around it`);
@@ -373,7 +375,7 @@ function compileCam(input, nodes, [W, H], where, { problems, notes }) {
 }
 
 function compileScenes({ list }, shared, [W, H], ctx) {
-  const whole = ctx.dur;
+  const whole = ctx.dur; ctx.longest = Math.max(...list.map(({ scene }) => scene.dur));
   const nodes = list.flatMap(({ where, scene, start, name, length }, i) => {
     const next = list[i + 1], bg = scene.bg ?? shared(0);
     ctx.dur = scene.dur;
@@ -1002,10 +1004,11 @@ function audit(scene) {
     for (const x of texts) {
       for (const words of [short(x), x.text.slice(0, 24)]) places.set(words, (places.get(words) ?? new Set()).add(x.node.where));
       if (x.box[2] < 0 || x.box[3] < 0 || x.box[0] > W || x.box[1] > H) continue; // waiting off stage is fine
-      const over = Math.max(-x.box[0], -x.box[1], x.box[2] - W, x.box[3] - H), c = clipped.get(x.node) ?? { seen: 0, cut: 0, worst: 0, x, fits: true, looks: [] };
+      const over = Math.max(-x.box[0], -x.box[1], x.box[2] - W, x.box[3] - H), c = clipped.get(x.node) ?? { seen: 0, cut: 0, worst: 0, x, fits: true, looks: new Map() };
       c.seen++;
       c.fits &&= x.box[2] - x.box[0] < W * 0.98 && x.box[3] - x.box[1] < H * 0.98;
-      c.looks.push({ i, eye: x.eye, over: over > 2, mid: [(x.box[0] + x.box[2]) / 2, (x.box[1] + x.box[3]) / 2] });
+      if (!c.looks.has(i)) c.looks.set(i, []);
+      c.looks.get(i).push({ eye: x.eye, over: over > 2, mid: [(x.box[0] + x.box[2]) / 2, (x.box[1] + x.box[3]) / 2] });
       if (over > 2) { c.cut++; c.worst = Math.max(c.worst, over); }
       clipped.set(x.node, c);
     }
@@ -1026,14 +1029,16 @@ function audit(scene) {
   for (const t of ownMoments(scene, seen)) { const canvas = [W, H]; canvas.seen = seen; renderSvg(scene, t, 1, canvas); }
   const out = [];
   // When the camera glides past a text that would fit, a smaller size does not help.
-  // It glides where it carries the text along by more than 3% of the picture per second. Shaking or a slow zoom does not.
-  const passed = [], step = dur / samples, reach = Math.max(1, Math.round(0.5 / step));
-  const gliding = (looks, cut) => looks.filter(({ eye, over, mid }, n) => {
-    const a = looks[Math.max(0, n - reach)], b = looks[Math.min(looks.length - 1, n + reach)], back = over && eye && a.eye && b.eye && invert(eye);
-    if (!back) return false;
-    const to = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], spot = to(back, mid), p = to(a.eye, spot), q = to(b.eye, spot);
-    return Math.hypot(p[0] - q[0], p[1] - q[1]) / Math.max(0.6, (b.i - a.i) * step) > W * 0.03;
-  }).length >= cut / 2;
+  // It glides where it carries the text along by more than 3% of the picture per second. Shaking or a slow zoom does not,
+  // nor does a camera that travels along with the text, which then stays where it is in the picture.
+  const passed = [], step = dur / samples, reach = Math.max(1, Math.round(0.5 / step)), to = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const gliding = (looks, cut) => [...looks].flatMap(([i, copies]) => copies.map(({ eye, over, mid }, k) => {
+    const back = over && eye && invert(eye); if (!back) return false;
+    let a = i - reach, b = i + reach; while (!looks.get(a)?.[k]) a++; while (!looks.get(b)?.[k]) b--;
+    const [p, q] = [looks.get(a)[k], looks.get(b)[k]]; if (!p.eye || !q.eye) return false;
+    const spot = to(back, mid), [u, v] = [to(p.eye, spot), to(q.eye, spot)], fast = (g, h) => Math.hypot(g[0] - h[0], g[1] - h[1]) / Math.max(0.6, (b - a) * step) > W * 0.03;
+    return fast(u, v) && fast(p.mid, q.mid);
+  })).filter(Boolean).length >= cut / 2;
   for (const { seen: n, cut, worst, x, fits, looks } of clipped.values()) if (cut >= n / 2) fits && gliding(looks, cut) ? passed.push(name(x)) : out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
   if (passed.length) out.push(`${passed.length > 1 ? 'texts' : 'text'} ${passed.slice(0, 6).join(', ')} ${passed.length > 6 ? `and ${passed.length - 6} more ` : ''}${passed.length > 1 ? 'are' : 'is'} cut off by the frame edge most of the time, because the camera is moving past; let it arrive first and rest there (key the same x and y twice), or show the text later`);
   // Copies made by rep or use share one original, which counts as shown when any copy is. Children
@@ -1062,33 +1067,45 @@ function audit(scene) {
 }
 
 /**
- * Where an element was d seconds ago: the matrix from its inside to the top of its scene, without cameras, and its
- * own time. A throw is followed back through `flown`, its time in the air, which may have begun before its scene did.
+ * Where an element was d seconds ago: the matrix from its inside to the top of its scene without cameras, its own time,
+ * and `edge`, how long ago something could last have broken its way before that: a round of a loop began, a hold key
+ * jumped, or it came into view. Undefined when it was not there yet. Siblings share what is found out about their group.
  */
-function pastOf(node, past, lead, flown) {
-  const quick = {};
+function pastOf(node, past, lead) {
+  const quick = {}, known = new Map(), { at = 0, loop, show } = node.spec; let looping;
   return (d) => {
-    const { m, t } = past(d), lt = flown === undefined ? localTime(node.spec, t, lead) : flown - d, p = propsAt(node, lt, lead, quick);
+    if (known.has(d)) return known.get(d);
+    looping ??= loop > 0 && past(0).t - at + lead >= -1e-9;
+    const from = past(d); known.set(d, undefined); if (!from) return undefined;
+    // What loops has always been looping, also before the video began: rain is already falling in the first frame.
+    const { m, t } = from, lt = looping ? (((t - at) % loop) + loop) % loop : t - at, p = propsAt(node, lt, lead, quick);
+    if (show && (t < show[0] || t >= (show[1] ?? Infinity))) return undefined;
     if (node.middle) [p.px, p.py] = node.middle;
-    if (!node.pieces) applyPresets(p, node.enter, node.exit, lt);
-    return { m: mul(m, matrixOf(p)), t: lt };
+    if (!node.pieces && !applyPresets(p, node.enter, node.exit, lt)) return undefined;
+    let edge = from.edge ?? Infinity; const broke = (ago) => { if (ago >= 0) edge = Math.min(edge, d + ago); };
+    if (looping) broke(lt); if (show) broke(t - show[0]); if (node.enter) broke(lt - node.enter.start);
+    for (const time of node.holds ?? []) broke(lt - time);
+    const found = { m: mul(m, matrixOf(p)), t: lt, edge }; known.set(d, found); return found;
   };
 }
 
 /** How wide the strokes of an element are. A flat line has no height of its own. */
 function strokeOf(node, p, given) {
   const sw = node.spec.sw !== undefined || node.tracks.sw ? p.sw : given;
-  if (node.children) return Math.max(0, ...node.children.map((c) => strokeOf(c, propsAt(c, 0), sw)));
-  return node.type === 'line' || p.stroke !== undefined ? sw ?? p.sw : 0;
+  if (node.children) return Math.max(0, ...node.children.map((c) => { const q = propsAt(c, 0); return strokeOf(c, q, sw) * Math.abs(q.s) * Math.min(Math.abs(q.sx), Math.abs(q.sy)); }));
+  return node.type === 'line' || (p.stroke !== undefined && !/^\s*none\s*$/i.test(p.stroke)) ? sw ?? p.sw : 0;
 }
 
-/** The colour for a tail. A group without its own takes that of its largest child. */
-function tintOf(node, p, colours) {
+/** The colour for a tail at time t of the element. A group without its own takes that of its largest child in view. */
+function tintOf(node, p, colours, t) {
   const seen = (v) => { if (v === undefined) return undefined; const [c] = paintParts(v).filter((c) => parseColor(c)?.[3] > 0).sort((x, y) => parseColor(y)[3] - parseColor(x)[3]); return c; };
-  const own = seen(p.fill) ?? seen(p.stroke);
-  if (own || !node.children) return own ?? seen(colours.fill) ?? seen(colours.stroke);
+  const own = seen(p.fill) ?? seen(p.stroke); if (own) return own;
+  if (!node.children) return seen(colours.fill) ?? seen(colours.stroke) ?? (p.fill === undefined ? '#fff' : undefined); // white unless told otherwise
   node.bySize ??= node.children.map((c) => { const q = propsAt(c, 0), b = bounds(c, q, matrixOf(q)); return { c, area: b ? (b[2] - b[0]) * (b[3] - b[1]) : 0 }; }).sort((x, y) => y.area - x.area).map(({ c }) => c);
-  for (const c of node.bySize) { const found = tintOf(c, propsAt(c, 0), colours); if (found) return found; }
+  for (const c of node.bySize) {
+    const lt = localTime(c.spec, t), q = showsAt(c, t) ? propsAt(c, lt) : { o: 0 }, found = q.o > 0.3 ? tintOf(c, q, colours, lt) : undefined;
+    if (found) return found;
+  }
   return undefined;
 }
 
@@ -1097,28 +1114,30 @@ function tailOf(node, t, parent, canvas, camera, colours, lead, pad, past) {
   const { spec } = node;
   if (isWaiting(node, t, lead)) return null;
   const lt = localTime(spec, t, lead), p = propsAt(node, lt, lead);
-  // In a loop the tail goes on from one round to the next, except for throws, which start again.
-  let length = Math.min(node.trail, spec.loop > 0 && !node.flight ? t - (spec.at ?? 0) + lead : lt, node.enter ? lt - node.enter.start : Infinity);
-  if (length < 1e-3 || !applyPresets(p, node.enter, node.exit, lt) || p.o <= 0.01) return null;
+  if (!applyPresets(p, node.enter, node.exit, lt) || p.o <= 0.01) return null;
   const size = node.children ? (node.extent ??= bounds(node, p, [1, 0, 0, 1, 0, 0])) : bounds(node, p, [1, 0, 0, 1, 0, 0]); if (!size) return null;
   // Circles and rectangles are as wide in the middle as their box. Other shapes are not, and the tail would stick out beside them.
   const thin = node.type === 'line' && (p.fill === undefined || /^\s*none\s*$/i.test(p.fill)), full = ['circle', 'ellipse', 'rect'].includes(node.type) ? 1 : 0.5;
   const stroke = strokeOf(node, p, colours.sw), wide = Math.min(size[2] - size[0], size[3] - size[1]) * full;
   const thick = ((thin ? stroke : Math.max(wide, stroke)) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy));
   if (!(thick > 0.1)) return null; // it has shrunk to nothing
-  const mid = [(size[0] + size[2]) / 2, (size[1] + size[3]) / 2], before = pastOf(node, past, lead, node.flight ? lt : undefined), home = invert(past(0).m); if (!home) return null;
-  const apply = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], at = (d) => apply(home, apply(before(d).m, mid)), gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const mid = [(size[0] + size[2]) / 2, (size[1] + size[3]) / 2], before = pastOf(node, past, lead), home = invert(past(0).m); if (!home || !before(0)) return null;
+  const apply = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], at = (d) => { const q = before(d); return q && apply(home, apply(q.m, mid)); }, gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  // The tail ends where the way was broken. A loop that ends where it began, such as an orbit, does not break it.
+  let length = node.flight ? Math.min(node.trail, lt - 1e-9) : node.trail;
+  for (let n = 0, { edge } = before(0); edge < length && n < 40; n++) {
+    const [a, b] = [at(Math.max(0, edge - 1e-5)), at(edge + 1e-5)];
+    if (!a || !b || gap(a, b) > 3) { length = edge - 1e-5; break; }
+    ({ edge } = before(edge + 1e-5));
+  }
+  if (length < 1e-3) return null;
   const trace = () => Array.from({ length: 9 }, (_, i) => at((length * i) / 8));
-  let line = trace();
-  // Where it jumped (a hold key, or the next round of a loop), the tail ends.
-  for (let i = 0; i < 8; i++) {
-    const step = gap(line[i], line[i + 1]), beside = Math.min(i ? gap(line[i - 1], line[i]) : Infinity, i < 7 ? gap(line[i + 1], line[i + 2]) : Infinity);
-    if (step < 8 || step < 3 * beside) continue;
-    let lo = (length * i) / 8, hi = (length * (i + 1)) / 8, [from, to] = [line[i], line[i + 1]];
-    for (let n = 0; n < 12; n++) { const m = (lo + hi) / 2, q = at(m); if (gap(from, q) > gap(q, to)) [hi, to] = [m, q]; else [lo, from] = [m, q]; }
-    if (gap(from, to) < step / 2) continue;
-    length = lo; if (length < 1e-3) return null;
-    line = trace(); break;
+  let line = trace(); if (!line.every(Boolean)) return null;
+  // Where it first stood still, the tail begins where it set off, so that it still comes to a point.
+  if (!node.flight && gap(line[7], line[8]) < 0.5) {
+    const rest = line[8]; let lo = 0, hi = (length * 7) / 8;
+    for (let n = 0; n < 12; n++) { const m = (lo + hi) / 2; if (gap(at(m) ?? rest, rest) < 0.5) hi = m; else lo = m; }
+    length = hi; line = trace(); if (length < 1e-3 || !line.every(Boolean)) return null;
   }
   if (line.some(([x, y]) => !(Math.abs(x) < FAR && Math.abs(y) < FAR))) return null;
   const left = [], right = [];
@@ -1131,7 +1150,7 @@ function tailOf(node, t, parent, canvas, camera, colours, lead, pad, past) {
   const pts = [...left, line[8], ...right], cam = camera?.(p.depth), m = cam?.m ?? [1, 0, 0, 1, 0, 0];
   const box = pts.reduce((b, [x, y]) => union(b, [x, y, x, y]), undefined);
   if (!onScreen(box, mul(parent, m), canvas, pad)) return null;
-  const path = `<path d="M${pts.map(([x, y]) => `${num(x)} ${num(y)}`).join('L')}Z" fill="${ink(tintOf(node, p, colours) ?? '#fff')}" fill-opacity="${num(p.o * 0.5)}"/>`; // not opacity, which would cost a layer for each
+  const path = `<path d="M${pts.map(([x, y]) => `${num(x)} ${num(y)}`).join('L')}Z" fill="${ink(tintOf(node, p, colours, lt) ?? '#fff')}" fill-opacity="${num(p.o * 0.5)}"/>`; // not opacity, which would cost a layer for each
   return { svg: cam?.tf ? `<g transform="${cam.tf}">${path}</g>` : path, box: mapBox(box, m) };
 }
 function isWaiting({ spec, thrown }, t, lead) {
