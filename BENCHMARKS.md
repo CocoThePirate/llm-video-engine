@@ -59,3 +59,4 @@ Token counts are estimates (3 characters per token), because Claude's tokenizer 
 |---|---|---:|---:|---:|---:|---:|
 | iter-0 | rife | 10.59s | 16.53s | 16.23s | 16.11s | 14.41s |
 | iter-5 | hybrid | 8.45s | 10.24s | 10.35s | 10.72s | 9.45s |
+| iter-14-hybrid | hybrid | 8.29s | 10.27s | 10.6s | 11.29s | 9.74s |
