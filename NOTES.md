@@ -36,6 +36,8 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - **Test the limits of tests:** a limit on how many pixels may differ proves little by itself. A test now checks that text a twentieth of a pixel off would exceed it.
 - **Landing of groups:** a falling group lands on its lowest part that is visible at the moment it first reaches the floor. An earlier rule looked at time 0 only, so a leg that popped in a tenth of a second later sank through the floor.
 - **Turned glows:** the small glow picture also differed visibly from the exact filter for turned groups with uneven scale, or with a shadow inside. Those use the exact filter now.
+- **Files in use:** Windows cannot replace a file that a player has open. The finished render used to be thrown away at that last step; it is now saved beside the old one as `name-2.mp4`, with a note.
+- **Process numbers are reused:** a test that looked for leftover processes by parent number once listed Steam, whose parent had ended long ago. A child must also have started after its parent. Never stop processes found by parent number alone.
 - **RIFE input format:** RIFE turns PNGs with an alpha channel into noise. Give it RGB.
 - **Boxed glow:** filter areas sized as a percentage of the element cut large glows into a square. The engine now sizes them from the blur radius. Two trial agents reported this independently.
 - **Before the first key:** a property with no static value holds its first key's value. The earlier rule (drift from the default) made elements appear before their entrance.
