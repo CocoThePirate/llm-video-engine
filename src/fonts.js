@@ -125,7 +125,10 @@ function outlineNumbers(attrs, text) {
   const shapes = parts.map((t) => digitShapes.get(`${face}|${t}`));
   // Inside a stretch, letter spacing would have to move every letter, so those are drawn as text.
   if (!(size > 0) || shapes.includes(null) || (gap && parts.some((t) => t.length > 1))) return undefined;
-  const starts = placeParts(parts, face), k = size / 100, width = starts.at(-1) * k + gap * (parts.length - 1);
+  const starts = placeParts(parts, face), k = size / 100;
+  // resvg leaves out a character when negative spacing is wider than it.
+  if (gap < 0 && parts.some((_, i) => (starts[i + 1] - starts[i]) * k + gap < 0.5)) return undefined;
+  const width = starts.at(-1) * k + gap * (parts.length - 1);
   const x0 = Number(get('x') ?? 0) - ({ middle: width / 2, end: width }[get('text-anchor')] ?? 0), y0 = Number(get('y') ?? 0), out = [];
   shapes.forEach((shape, i) => movePath(out, shape, k, x0 + starts[i] * k + gap * i, y0));
   return asPath(out);

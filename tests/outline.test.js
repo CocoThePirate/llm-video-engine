@@ -84,6 +84,12 @@ test('numbers are put together from digits, exactly where the font puts them', a
   }
 });
 
+test('spacing tighter than a character is left to the renderer, which then leaves that character out', () => {
+  const svg = compileScene({ dur: 1, size: [640, 360], el: [{ t: 'text', text: '2,659,153', font: 'serif', size: 17.5, ls: -7, x: 320, y: 180 }] }).svgAt(0);
+  same(svg, 'very tight spacing');
+  assert.equal(same(compileScene({ dur: 1, size: [640, 360], el: [{ t: 'text', text: '2,659,153', font: 'serif', size: 60, ls: -7, x: 320, y: 180 }] }).svgAt(0), 'tight spacing'), 1);
+});
+
 test('the table of measured text stays limited, and measures the same after it was emptied', () => {
   const p = { font: 'sans', weight: 400, size: 100, ls: 0 }, before = textWidth('1,234 items', p);
   for (let i = 0; i < 12; i++) textWidth(Array.from({ length: 900 }, (_, j) => `1 w${String.fromCharCode(97 + (i % 26))}${[...String(j)].map((c) => String.fromCharCode(97 + Number(c))).join('')} `).join(''), p);
