@@ -165,6 +165,18 @@ export async function previewSheet(spec, { times, output } = {}) {
   return { path: out, times: at, layout: 'left to right, then down', ...(warnings.length && { notes: warnings }) };
 }
 
+/** For every hard cut, the output frames that lie between the two source pictures around it. */
+function framesAtCuts({ cuts }, times, total, inputs) {
+  const ranges = new Map();
+  for (const cut of cuts) {
+    const next = times.findIndex((t) => t >= cut - 1e-9);
+    if (next < 1) continue;
+    const frames = Array.from({ length: total }, (_, i) => i).filter((i) => i * inputs > (next - 1) * total && i * inputs < next * total);
+    if (frames.length) ranges.set(next, frames);
+  }
+  return [...ranges.values()];
+}
+
 async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, model = 'rife-v4.6' }) {
   const exe = findRife();
   if (!exe) throw new Error('RIFE is not installed');
@@ -189,8 +201,13 @@ async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, 
     await run(exe, ['-i', inDir, '-o', outDir, '-n', String(total), '-m', model, '-f', '%08d.png', ...(gpu ? ['-g', gpu] : [])], { cwd: dirname(exe), timeout: 900_000 });
     const made = readdirSync(outDir).length;
     if (made < total) throw new Error(`RIFE produced ${made} of ${total} frames`);
+    // Between the last picture of one scene and the first of the next, RIFE melts the two together. Those frames are drawn instead.
+    const drawn = framesAtCuts(scene, times, total, inputs);
+    for (const range of drawn) {
+      await run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-i', '-', '-pix_fmt', 'rgb24', '-compression_level', '1', '-start_number', String(range[0] + 1), join(outDir, '%08d.png')], { feed: (write) => rasterize(spec, range.map((i) => i / scene.fps), write) });
+    }
     await run(FFMPEG, ['-v', 'error', '-y', '-framerate', String(scene.fps), '-i', join(outDir, '%08d.png'), ...audioArgs.input, ...x264(crf, preset), ...audioArgs.output, '-frames:v', String(scene.frames), '-t', String(scene.dur), out]);
-    return inputs;
+    return inputs + drawn.flat().length;
   } finally {
     await rm(work, { recursive: true, force: true });
   }
