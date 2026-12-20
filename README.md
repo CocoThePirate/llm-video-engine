@@ -1,0 +1,100 @@
+# llm-video-engine
+
+Claude writes a short description of a scene with a few keyframes. Your computer turns it into a smooth 60 fps MP4. No paid APIs, no uploads.
+
+It makes motion graphics, explainers, animated text, charts and simple character scenes. It does not make photorealistic video.
+
+A typical 5-8 second clip is a few hundred tokens of JSON and renders in 1-3 seconds at 720p60 on an RTX 5070 laptop. See [BENCHMARKS.md](BENCHMARKS.md).
+
+## Install
+
+You need [Node.js](https://nodejs.org) 22 or newer and [ffmpeg](https://ffmpeg.org) on your PATH.
+
+```
+npm install
+npm test
+```
+
+Optional, about 430 MB, only needed for `hybrid` and `rife` modes:
+
+```
+npm run install-rife
+```
+
+## Use it from Claude
+
+### Claude Code
+
+Open this folder in Claude Code and approve the `llm-video-engine` server when asked. It is already configured in `.mcp.json`, and the `create-video` skill comes with it.
+
+To use it from every project, run this once with the full path to this folder:
+
+```
+claude mcp add --scope user llm-video-engine -- node "C:\path\to\llm-video-engine\src\mcp.js"
+```
+
+### Claude Desktop
+
+Open **Settings > Developer > Edit Config**, add this to `claude_desktop_config.json`, then restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "llm-video-engine": {
+      "command": "node",
+      "args": ["C:\\path\\to\\llm-video-engine\\src\\mcp.js"]
+    }
+  }
+}
+```
+
+If the file already has an `mcpServers` section, add only the `llm-video-engine` entry to it.
+
+Then ask for something like: *"Make an 8 second video explaining how rain forms, with calm music."*
+
+### Tools
+
+| tool | what it does |
+|---|---|
+| `scene_guide` | returns the scene format |
+| `preview_video` | renders a few moments into one small JPEG |
+| `create_video` | renders the MP4 and returns its path and timings |
+
+Replies contain paths and numbers only, never image or video data.
+
+## Use it from the command line
+
+```
+node src/cli.js preview benchmarks/ball.json
+node src/cli.js render benchmarks/ball.json -o ball.mp4
+```
+
+## The scene format
+
+[SCENE.md](SCENE.md) is the full guide. A bouncing ball with squash and stretch:
+
+```json
+{"dur":3,"bg":"#1b2a4a","el":[
+ {"id":"ball","t":"circle","r":50,"x":640,"y":130,"fill":"#ff6b35","fall":{"floor":600,"bounce":0.7}}
+]}
+```
+
+## Modes
+
+| mode | how frames are made | when to use it |
+|---|---|---|
+| `vector` (default) | every frame is drawn from the interpolated scene | always, unless you are experimenting |
+| `hybrid` | half the frames are drawn, RIFE fills in the rest | comparison; slower on every benchmark so far |
+| `rife` | RIFE works from 2 frames a second | shows why sparse neural interpolation fails on large motion |
+
+If RIFE is missing or fails, the engine uses vector mode and says so in `notes`. [NOTES.md](NOTES.md) explains the choice.
+
+## Disk use
+
+Vector mode streams frames straight to ffmpeg and writes no image files. RIFE modes use a temporary folder in `interpolated/` that is deleted after each render, even on failure. The engine refuses to render with less than 5 GB free.
+
+## Layout
+
+- `src/scene.js` scene validation and drawing, `tween.js` easing and keyframes, `path.js` shapes and morphing, `presets.js`, `physics.js`, `fonts.js`, `audio.js`
+- `src/raster.js` parallel rendering, `pipeline.js` video output, `mcp.js` and `cli.js` entry points
+- `benchmarks/` test scenes and timing history, `scripts/` benchmark, report and RIFE installer
