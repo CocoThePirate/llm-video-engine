@@ -52,6 +52,42 @@ export function fontsFor(svg) {
   return choices.get(key);
 }
 
+// Loading fonts is often most of the cost of a frame, because resvg does it again for every image.
+// Text that comes back is therefore turned into outlines once and reused. Rounding in the outline can shift a few edge pixels by an
+// invisible amount (at most 18 of 921,600 values in the tests); everything else is identical.
+const TEXT = /<text([^>]*)>([^<]*)<\/text>/g, SHAPE = /^(?:x|y|xml:space|font-[a-z]+|text-anchor|letter-spacing)$/;
+const outlines = new Map(); // key -> outline, or 1 when seen once, or null when it has to stay text
+
+/** Replace text seen before with its outline. Text that changes every frame is left alone, as converting it would not pay. */
+export function outlineText(svg) {
+  if (!svg.includes('<text')) return svg;
+  if (outlines.size > 3000) outlines.clear();
+  const wanted = new Map(), parts = new Map();
+  for (const [whole, attrs, text] of svg.matchAll(TEXT)) {
+    if (parts.has(whole)) continue;
+    const all = attrs.match(/[\w:-]+="[^"]*"/g) ?? [], isShape = (a) => SHAPE.test(a.slice(0, a.indexOf('=')));
+    // Gradients are sized from the text's own box, which an outline does not share.
+    if (all.some((a) => /^(?:fill|stroke)="url/.test(a))) continue;
+    const key = `<text ${all.filter(isShape).join(' ')} fill="#fff">${text}</text>`, known = outlines.get(key);
+    parts.set(whole, { key, rest: all.filter((a) => !isShape(a)).join(' ') });
+    if (known === undefined) outlines.set(key, 1); else if (known === 1) wanted.set(key, `t${wanted.size}`);
+  }
+  if (wanted.size) {
+    const source = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${[...wanted].map(([key, id]) => key.replace('<text', `<text id="${id}"`)).join('')}</svg>`;
+    const PATH = /<path fill="#ffffff" stroke="none" (d="[^"]*")\/>/g;
+    const made = new Resvg(source, { font: fontsFor(source) }).toString();
+    for (const [key, id] of wanted) {
+      const body = made.includes(`<g id="${id}"/>`) ? '' : new RegExp(`<g id="${id}">([^]*?)</g>`).exec(made)?.[1];
+      // Only plain outlines are reused. Anything else, such as a picture glyph, stays as text.
+      outlines.set(key, body !== undefined && !body.replace(PATH, '').trim() ? [...body.matchAll(PATH)].map((m) => `<path ${m[1]}/>`).join('') : null);
+    }
+  }
+  return svg.replace(TEXT, (whole) => {
+    const part = parts.get(whole), shape = part && outlines.get(part.key);
+    return typeof shape === 'string' ? `<g ${part.rest}>${shape}</g>` : whole;
+  });
+}
+
 export const FONTS = {
   sans: "'Segoe UI', 'Helvetica Neue', Arial, 'DejaVu Sans', sans-serif",
   serif: "Georgia, 'Times New Roman', 'DejaVu Serif', serif",

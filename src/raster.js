@@ -3,9 +3,9 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { availableParallelism, freemem } from 'node:os';
 import { Resvg } from '@resvg/resvg-js';
 import { compileScene } from './scene.js';
-import { exportMeasures, fontsFor, importMeasures } from './fonts.js';
+import { exportMeasures, fontsFor, importMeasures, outlineText } from './fonts.js';
 
-const draw = (svg) => new Resvg(svg, { font: fontsFor(svg) }).render();
+const draw = (source) => { const svg = outlineText(source); return new Resvg(svg, { font: fontsFor(svg) }).render(); };
 export const renderPng = (svg) => draw(svg).asPng();
 
 const BLUR_SAMPLES = 8;

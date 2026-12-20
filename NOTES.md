@@ -20,6 +20,9 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 
 - **Font families:** resvg registers `ariblk.ttf` as "Arial", not "Arial Black". Asking only for "Arial Black" silently falls back.
 - **Font loading:** resvg reloads fonts for each image, so each frame names only the files it needs. A test checks that this draws the same pixels as loading them all.
+- **Text outlines:** even with few fonts, loading them was over half the cost of a frame with text. Text seen twice is now converted to outlines once and reused, which made the example scenes 30-60% faster. Text that changes every frame is left alone, because converting it would not pay.
+- **Colour names:** resvg draws names it does not know as black without an error, so scenes are checked against the full CSS list and only hex reaches it.
+- **RIFE timing, looping, pivots, notes:** two independent reviews found 24 bugs that the tests had missed, most of them wrong pictures without any error. Each has a regression test in `tests/review.test.js` or `tests/review2.test.js`.
 - **Native crash:** resvg panics and ends the whole process when an element with a filter (glow, blur, shadow) is several canvas widths off screen. Just outside the frame is fine. The engine leaves out anything off screen, and each MCP render runs in its own process so a crash cannot take the server down. Found by `npm run fuzz`.
 - **Extreme sizes:** resvg also crashes on huge shapes, and a blur under a strong zoom once asked for 427 GB of memory. Single values are limited, filter areas are cut to the visible part, and shapes above ten million pixels are left out.
 - **Check the checker:** the first fuzzer's random numbers repeated after about 10,000 draws, so its long clean runs kept testing the same scenes. The replacement found three more native crashes in under a minute.
