@@ -1,0 +1,6 @@
+{"dur":6,"bg":"#0f1420","el":[
+{"t":"text","text":"Loading time, before and after","size":46,"weight":700,"x":640,"y":90,"in":"fade 0.1"},
+{"t":"text","anchor":"r","size":32,"x":300,"in":"fade 0.4","rep":{"vals":{"text":["Home page","Search","Checkout"],"y":[250,380,510]}}},
+{"t":"rect","left":330,"h":26,"cr":6,"fill":"#e4572e","in":"grow 0.6 0.6","rep":{"at":0.2,"vals":{"w":[620,480,760],"y":[235,365,495]}}},
+{"t":"rect","left":330,"h":26,"cr":6,"fill":"#3ddc97","in":"grow 1.8 0.8","rep":{"at":0.2,"vals":{"w":[190,140,230],"y":[267,397,527]}}},
+{"t":"text","text":"−{n}% on average","n":0,"size":60,"weight":900,"fill":"lin 0 #3ddc97 #7bdff2","x":640,"y":640,"in":"pop 3.4","k":{"3.4":{"n":0},"4.8":{"n":71}}}]}
