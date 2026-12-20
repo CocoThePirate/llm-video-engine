@@ -8,6 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { compileScene } from './scene.js';
 import { rasterize, renderPng } from './raster.js';
 import { writeWav } from './audio.js';
+import { hardToRead } from './readable.js';
+
+/** Notes are help, not part of the result: a problem in finding them must not cost the video. */
+const readingNotes = (scene) => hardToRead(scene).catch(() => []);
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -140,7 +144,7 @@ async function moveInto(tmp, out, notes) {
     let n = 2; while (existsSync(out.replace(/\.mp4$/i, `-${n}.mp4`))) n++;
     const other = out.replace(/\.mp4$/i, `-${n}.mp4`);
     await rename(tmp, other);
-    notes.push(`${out} could not be replaced, probably because it is open in another program; saved as ${other} instead`);
+    notes.push(`${out} could not be replaced, probably because it is open in another program or write-protected; saved as ${other} instead`);
     return other;
   }
 }
@@ -148,7 +152,7 @@ async function moveInto(tmp, out, notes) {
 /** Render a few moments into one small JPEG contact sheet (at most 720px wide). */
 export async function previewSheet(spec, { times, output } = {}) {
   const scene = compileScene(spec);
-  const warnings = scene.warnings;
+  const warnings = [...scene.warnings, ...await readingNotes(scene)];
   const at = times ?? Array.from({ length: 6 }, (_, i) => Number(((scene.dur * (i + 0.5)) / 6).toFixed(2)));
   const cols = at.length > 1 ? 2 : 1, scale = Math.min(1, 720 / cols / scene.W);
   const out = resolve(output || join(ROOT, 'output', `preview.jpg`));
@@ -214,6 +218,7 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
     audioArgs.output = ['-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '192k', '-af', 'apad'];
   }
   let rendered = scene.frames, used = mode, path = out;
+  const reading = readingNotes(scene); // beside the rendering, where it costs next to no time
   try {
     if (synth) await writeWav(wav, scene.audio, scene.dur);
     if (mode !== 'vector') {
@@ -237,6 +242,7 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
     await rm(tmp, { force: true });
     await rm(wav, { force: true });
   }
+  notes.push(...await reading);
   const seconds = (performance.now() - started) / 1000;
   return {
     path, mode: used, size: `${scene.W}x${scene.H}`, fps: scene.fps, duration: scene.dur, frames: scene.frames, rendered,

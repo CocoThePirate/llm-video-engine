@@ -9,7 +9,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 ]}
 ```
 
-**Top level:** `dur` seconds (required), `el` elements, back to front (required), `size` [1280,720], `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path or built-in sound `{"music":"calm","sfx":{"0.5":"pop"}}` (music: calm upbeat tense; sfx: pop whoosh click ding thud rise; `vol` 0-1 for music), `mblur` 0-1 motion blur (0.5 is film-like; slower to render).
+**Top level:** `dur` seconds (required), `el` elements, back to front (required), `size` [1280,720] (portrait: [1080,1920]), `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path or built-in sound `{"music":"calm","sfx":{"0.5":"pop"}}` (music: calm upbeat tense; sfx: pop whoosh click ding thud rise; `vol` 0-1 for music), `mblur` 0-1 motion blur (0.5 is film-like; slower to render).
 
 **Elements** (`t`). Shapes and text are centred on `x`,`y`; origin is top left, y points down. `pts` and `d` are relative to `x`,`y`. Default `fill` is white.
 
@@ -25,7 +25,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 | use | `ref` a name in `defs`; `"defs":{"tree":[elements]}` |
 
 **All elements:** `id` (keep it stable), `x y`, `s` scale, `sx sy`, `rot` degrees, `skew`, `px py` pivot for `rot` and `s`, measured from `x y` (default 0 0: the centre of a shape, but a group's own origin, so give a group the `x y` of its middle and place children around 0 0; a `line` or `path` turns about its `x y`; a 100px tall bar has its base at `"py":50`), `spin` degrees per second, `o` opacity, `fill`, `stroke`, `sw` stroke width, `dash` "12 8", `cap` line ends round (default) or flat, `trim` 0-1 draws a line or path on, `blur`, `shadow` "dx dy blur color", `glow` "size color" (any shape, text or group).
-**Paint:** `#hex`, `#rrggbbaa`, `none`, `lin angle c1 c2 ...` (90 is top to bottom), `rad c1 c2 ...`; end on `none` to fade out (soft light).
+**Paint:** `#hex`, `#rrggbbaa`, `none`, `lin angle c1 c2 ...` (0 is left to right, 90 top to bottom, unlike CSS), `rad c1 c2 ...` from the middle outwards; end on `none` to fade out (soft light).
 
 **Keyframes:** `"k":{"time":{changed props,"e":"ease"}}`. List only what changes; numbers, colours, gradients of the same kind (also in `bg`), `d` and `pts`, `glow`, `shadow` and `dash` all animate. `e` eases the move arriving at that key. Without `e`, motion starts and stops gently and flows through middle keys; use `"e":"lin"` for constant speed. A static value (`"x":200`) counts as a key at 0; otherwise a property holds its first key's value until then.
 **Eases:** `lin in out io in3 out3 expo back bounce elastic hold`.
@@ -34,7 +34,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 
 **Gravity:** `"fall":{"floor":600,"bounce":0.7}` drops an element from its `y` at time 0 and bounces its underside on the floor line, with squash and stretch. Optional `g` 2400, `squash` 0.3. Delay the drop with the element's own `at` (add an `in` to hide it until then) and move it sideways with a parent group. Copies made by `rep` start at their own heights and land on the same floor (unless `rep` has `rot` or `s`).
 
-**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies, each shifted by `x`/`y` and delayed by `at` seconds. Also `cols` for a grid, `rot` and `s` per copy about the parent's origin (for a ring, offset the element inside a group placed at the ring's centre), `jit` [x,y] random scatter. Use it for rain, crowds, trees, stars. `jit` is plus or minus px, stable between renders and different for each element (group parts that belong together); a third value randomises the start by up to that many seconds. Steady rain: `{"t":"line","pts":[[0,0],[0,16]],"x":640,"y":200,"loop":0.8,"k":{"0":{"y":200},"0.8":{"y":600,"e":"in"}},"rep":{"n":50,"jit":[500,0,0.8]}}`.
+**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies, each shifted by `x`/`y` and delayed by `at` seconds. Also `cols` for a grid, filled row by row, `rot` and `s` per copy about the parent's origin (for a ring, offset the element inside a group placed at the ring's centre), `jit` [x,y] random scatter. Use it for rain, crowds, trees, stars. `jit` is plus or minus px, stable between renders and different for each element (group parts that belong together); a third value randomises the start by up to that many seconds. Steady rain: `{"t":"line","pts":[[0,0],[0,16]],"x":640,"y":200,"loop":0.8,"k":{"0":{"y":200},"0.8":{"y":600,"e":"in"}},"rep":{"n":50,"jit":[500,0,0.8]}}`.
 
 **Copies with different values:** `rep.vals` lists one value per copy, so a whole chart takes three elements. With `n`, shorter lists repeat: confetti is `"rep":{"n":80,"jit":[600,0,2],"vals":{"fill":["#f80","#08f","#fff"]}}`.
 ```json

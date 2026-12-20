@@ -104,7 +104,9 @@ export function mixPaint(a, b, t) {
     if (i === 0) return x;
     if (/^-?[\d.]+$/.test(x)) return Number(x) + (Number(to[i]) - x) * t;
     if (clear(p[i]) && clear(q[i])) return 'none'; // takes the colours beside it when it is drawn
-    return mixColor(x, to[i], t, x !== p[i] || to[i] !== q[i]);
+    // A see-through stop keeps the hue it was written with or settled on; only a bare "none" takes that of the other key.
+    const bare = (stop, written) => stop === written && clear(written);
+    return mixColor(x, to[i], t, !bare(x, p[i]) && !bare(to[i], q[i]));
   }).join(' ');
 }
 

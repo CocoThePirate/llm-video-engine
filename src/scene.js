@@ -57,6 +57,8 @@ function nearest(word, options) {
     return row[b.length];
   };
   const best = [...options].map((o) => [dist(word, o), o]).sort((a, b) => a[0] - b[0])[0];
+  const letters = (s) => [...s].sort().join(''), swapped = word.length > 2 && [...options].find((o) => letters(o) === letters(word));
+  if (swapped && !(best?.[0] <= 1)) return ` (did you mean "${swapped}"?)`;
   return best && best[0] <= Math.min(2, Math.max(1, (word.length - 1) >> 1)) ? ` (did you mean "${best[1]}"?)` : '';
 }
 
@@ -185,8 +187,10 @@ function compileElement(spec, where, ctx) {
     if (fall && ready && !problems.length) { 
       // Only what is there when it first lands can touch the floor. That moment depends on the size, so it is found in two steps.
       const p = propsAt(node, 0), landing = (below) => Math.sqrt((2 * Math.max(0, fall.floor - p.y - below)) / fall.g);
-      node.lands = landing(bottomOf(node, p, landing(0)));
-      const start = p.y + bottomOf(node, p, node.lands); node.fallFrom = (dy) => planFall(fall, start + dy); node.fall = node.fallFrom(0); }
+      const spread = (from, to, n) => Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1)), end = ctx.dur - (Number(spec.at) || 0);
+      const bodyAt = (t) => bodyOf(spread(0, Math.max(0.05, t), 13), spread(t, Math.max(t + 0.5, end), 24));
+      node.body = bodyAt(landing(bottomOf(node, p, bodyAt(landing(0)))));
+      const start = p.y + bottomOf(node, p, node.body); node.fallFrom = (dy) => planFall(fall, start + dy); node.fall = node.fallFrom(0); }
   }
   // A group placed by its children alone has its origin in the frame's corner. Scaling or turning it on
   // entry about that corner would make it fly across the screen, so it uses its children's middle.
@@ -206,10 +210,6 @@ function compileElement(spec, where, ctx) {
   if (spec.loop > 0) {
     const late = Math.max(0, node.enter?.start ?? 0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite));
     if (late > spec.loop) ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} loops every ${spec.loop}s, so its keys after that never play; use at for the start time and count key times from there`);
-  } else if (ctx.dur > 0) {
-    const last = Math.max(0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite)) + (Number(spec.at) || 0), note = `${called} has a key at ${num(last)}s, but the video ends at ${ctx.dur}s, so it never gets there`;
-    // Movement that runs on a little past the end is normal.
-    if (last > ctx.dur + Math.max(0.5, ctx.dur * 0.1) && !ctx.notes.includes(note)) ctx.notes.push(note);
   }
   return node;
 }
@@ -323,14 +323,14 @@ export function compileScene(input) {
     else if (badNumber(p, camSpec[p])) problems.push(`cam.${p} ${badNumber(p, camSpec[p])}`);
   const target = follow === undefined ? undefined : findPath(nodes, follow);
   if (follow !== undefined && !target) problems.push(`cam.follow: no element with id "${follow}"`);
-  const cam = { spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, f: undefined, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, 'cam', problems) };
+  const cam = { last: Math.max(0, ...Object.keys(camKeys ?? {}).map(Number).filter(Number.isFinite)), spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, f: undefined, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, 'cam', problems) };
   const bg = input.bg ?? '#000';
   if (typeof bg !== 'object' && badValue('fill', bg)) problems.push(`bg ${badValue('fill', bg)}`);
   const bgTrack = typeof bg === 'object' && Object.keys(bg).length ? buildTracks({}, Object.fromEntries(Object.entries(bg).map(([t, v]) => [t, { fill: v }])), 'bg', problems, new Set(['fill'])).fill : () => bg;
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack, target };
-  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, get warnings() { const all = [...new Set(ctx.notes), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 // "{n}" shows the animated number n; "{n:1}" keeps one decimal.
@@ -391,14 +391,15 @@ function tracePath(d) {
 
 /**
  * The box an element fills under matrix m, without strokes or effects. Children count as they are at their
- * start; given a time, those that cannot be seen then are left out.
+ * start; given a falling body, those that do not belong to it are left out.
  */
-function bounds(node, p, m, at) {
+function bounds(node, p, m, body) {
   const { type } = node;
   if (node.children) {
-    return node.children.reduce((b, c) => {
-      if (at !== undefined && !showsAt(c, at)) return b;
-      const q = propsAt(c, 0), inner = bounds(c, q, mul(m, matrixOf(q)), at === undefined ? undefined : localTime(c.spec, at));
+    return node.children.reduce((b, c, i) => {
+      const part = body && partOf(body, c, i);
+      if (body && !part) return b;
+      const q = propsAt(c, 0), inner = bounds(c, q, mul(m, matrixOf(q)), part);
       return inner ? union(b, inner) : b;
     }, undefined);
   }
@@ -414,7 +415,21 @@ function bounds(node, p, m, at) {
   return (type === 'line' ? p.pts : tracePath(p.d)).reduce((b, [x, y]) => union(b, mapBox([x, y, x, y], m)), undefined);
 }
 /** How far an element reaches below its own y. */
-const bottomOf = (node, p, at) => (bounds(node, p, matrixOf(p, 0, 0), at) ?? bounds(node, p, matrixOf(p, 0, 0)))?.[3] ?? 0;
+const bottomOf = (node, p, body) => (bounds(node, p, matrixOf(p, 0, 0), body) ?? bounds(node, p, matrixOf(p, 0, 0)))?.[3] ?? 0;
+/**
+ * The parts a falling group lands on: those seen before it first lands and for at least a third of the time after.
+ * So a leg that pops in on the way counts, and a blinking light too, but not text that comes later or a puff of dust.
+ * `before` and `after` are sample times on the group's own clock.
+ */
+const bodyOf = (before, after) => ({ before, after, parts: new Map() });
+function partOf(body, node, i) {
+  if (!body.parts.has(i)) {
+    const seen = (times) => times.filter((t) => showsAt(node, t)).length, local = (times) => times.map((t) => localTime(node.spec, t));
+    const belongs = seen(body.before) > 0 && seen(body.after) >= (node.spec.loop > 0 ? 1 : body.after.length / 3);
+    body.parts.set(i, belongs ? bodyOf(local(body.before), local(body.after)) : undefined);
+  }
+  return body.parts.get(i);
+}
 function showsAt(node, t) {
   const { show } = node.spec, lt = localTime(node.spec, t);
   return !(show && (t < show[0] || t >= (show[1] ?? Infinity))) && !(node.enter && lt <= node.enter.start) && !(node.exit && lt >= node.exit.start + node.exit.length) && propsAt(node, lt).o > 0.001;
@@ -443,7 +458,7 @@ function propsAt(node, t, lead = 0) {
   if (node.fall) {
     const f = node.fall(t);
     if (p.rot || p.skew) p.land = [f.sx, f.sy]; else { p.sx *= f.sx; p.sy *= f.sy; }
-    p.y = f.bottom - bottomOf(node, p, node.lands);
+    p.y = f.bottom - bottomOf(node, p, node.body);
   }
   return p;
 }
@@ -555,7 +570,7 @@ function filterBox(box, m, canvas, reach, pad, always = false, nested = true) {
   if ((!always && b[2] - b[0] <= canvas[0] * 1.9 && b[3] - b[1] <= canvas[1] * 1.9) || Math.abs(det) < 1e-9) return box;
   const back = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
   const margin = Math.min(reach * zoomOf(m) + 2, Math.max(...canvas) / 2) + pad;
-  const [dx, dy] = [0, 1].map((i) => (nested ? Math.min(margin, canvas[i] * FURTHEST) : margin)), v = mapBox([-dx, -dy, canvas[0] + dx, canvas[1] + dy], back);
+  const [dx, dy] = [0, 1].map((i) => (nested ? Math.min(margin, canvas[i] * FURTHEST) : Math.min(margin, Math.max(...canvas) / 2))), v = mapBox([-dx, -dy, canvas[0] + dx, canvas[1] + dy], back);
   return [Math.max(box[0], v[0]), Math.max(box[1], v[1]), Math.min(box[2], v[2]), Math.min(box[3], v[3])];
 }
 
@@ -745,6 +760,25 @@ function ownMoments(scene) {
   return Array.from({ length: Math.min(all.length, 120) }, (_, i) => all[Math.floor(i * step)]);
 }
 
+/** Keys that lie beyond the end of the video, with the delays of parents and copies counted in. */
+function lateKeys({ nodes, cam, dur }) {
+  const first = new Map(); let visits = 0;
+  const walk = (list, base, looping) => {
+    for (const n of list) {
+      if (++visits > 5000) return;
+      const start = base + (n.spec.at ?? 0), times = Object.keys(n.spec.k ?? {}).map(Number), again = looping || n.spec.loop > 0;
+      // Of several copies, the one that gets furthest counts.
+      if (times.length) { const at = again ? 0 : start + Math.max(...times), old = first.get(n.where); if (!old || at < old.at) first.set(n.where, { at, name: n.spec.id ? `"${n.spec.id}"` : n.where }); }
+      if (n.children) walk(n.children, start, again);
+    }
+  };
+  walk(nodes, 0, false);
+  if (cam.last) first.set('cam', { at: cam.last, name: 'cam' });
+  if (visits > 5000) return [];
+  // Movement that runs on a little past the end is normal.
+  return [...first.values()].filter(({ at }) => at > dur + Math.max(0.5, dur * 0.1)).slice(0, 4).map(({ at, name }) => `${name} has a key at ${num(at)}s, but the video ends at ${dur}s, so it never gets there`);
+}
+
 function audit(scene) {
   const { W, H, dur } = scene, samples = 60, clipped = new Map(), overlaps = new Map(), seen = new Set();
   const name = (x) => `"${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}"`;
@@ -832,7 +866,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
       const q = { ...DEFAULTS };
       const showing = !node.pieces || applyPresets(q, node.enter, node.exit, lt, (node.pieces.length / 2) * node.stagger);
       const lines = wrapText(p.text, p).length, trimmed = [box[0] + p.size * 0.35, box[1] + p.size * (0.35 + 0.2), box[2] - p.size * 0.35, box[3] - p.size * (0.35 + 0.2)];
-      if (lines && showing) canvas.texts.push({ node, id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
+      if (lines && showing) canvas.texts.push({ node, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
     }
     if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
     if (!onScreen(grow(box, effectReach(p)), full, canvas, pad)) return null;
