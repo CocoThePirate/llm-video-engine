@@ -352,17 +352,22 @@ function lowOf(node, p) {
   if (node.foot === undefined) node.foot = changes(node, RESHAPING) ? null : { body: contentFoot(node, p, node.body), all: node.body && contentFoot(node, p), edges: [new Map(), new WeakMap()] };
   if (!node.foot) return bottomOf(node, p, node.body);
   const { body, all } = node.foot, m = matrixOf(p, 0, 0), edges = node.foot.edges[typeof p.clip === 'string' ? 0 : 1]; if (p.clip !== undefined && !edges.has(p.clip)) edges.set(p.clip, edgeOf(p)); // a window that opens changes only its own edge, and before and after that not even this
-  const low = (inner) => (p.clip === undefined ? inner(m) : within(inner, edges.get(p.clip), m)), y = low(body); if (y > -Infinity) return y;
+  const low = (inner) => (p.clip === undefined ? inner : through(inner, edges.get(p.clip))).low(m), y = low(body); if (y > -Infinity) return y;
   const whole = all ? low(all) : y; return whole > -Infinity ? whole : 0;
 }
-/** The lowest point of what is seen through a clip. Nothing is, if the two boxes do not meet: measured along both axes by swapping and negating them. */
-function within(inner, edge, m) {
-  const y = Math.min(inner(m), edge(m)), [a, b, c, d, e, f] = m; if (y === -Infinity) return y;
-  const x = [b, a, d, c, f, e], up = m.map((v) => -v), back = x.map((v) => -v);
-  return y + Math.min(inner(up), edge(up)) > 1e-6 && Math.min(inner(x), edge(x)) + Math.min(inner(back), edge(back)) > 1e-6 ? y : -Infinity;
+// Below, a foot is { low, box }: from a matrix to the lowest point under it, or to the whole box, the same as `bounds` gives. Where nothing is seen that is -Infinity, or undefined.
+/** What is seen of a foot through a clip. Whether anything is depends on both axes, so it takes the whole box. */
+function through(inner, edge) {
+  const box = (m) => { const a = inner.box(m); return a && seenIn(a, edge.box(m)); };
+  return { box, low: (m) => box(m)?.[3] ?? -Infinity };
 }
 const edgeOf = (p) => lowest(hull(clipOf(p).loops().flat()));
 function lowest(points, rx = 0, ry = rx) {
+  const low = reach(points, rx, ry); // the other sides are the lowest points of the thing turned over
+  return { low, box: ([a, b, c, d, e, f]) => [-low([-b, -a, -d, -c, -f, -e]), -low([-a, -b, -c, -d, -e, -f]), low([b, a, d, c, f, e]), low([a, b, c, d, e, f])] };
+}
+/** A function from a matrix to the lowest of these points under it. */
+function reach(points, rx, ry) {
   if (points.length < 9) return (m) => { let y = -Infinity; for (const q of points) { const v = m[1] * q[0] + m[3] * q[1]; if (v > y) y = v; } return y + m[5] + Math.hypot(m[1] * rx, m[3] * ry); };
   // Going round a hull it only rises to the lowest point and falls after it. From one step to the next that point hardly moves, so the search starts at the last one.
   const n = points.length, last = [0, 0, 0, 0];
@@ -372,16 +377,14 @@ function lowest(points, rx = 0, ry = rx) {
     last[k] = i; return y + m[5];
   };
 }
-/** A function from a matrix to the lowest point under it, the same as the bottom of `bounds`; -Infinity where nothing is seen. */
-function footOf(node, p, body) {
-  const inner = contentFoot(node, p, body); if (p.clip === undefined) return inner;
-  const edge = edgeOf(p); return (m) => within(inner, edge, m);
+function footOf(node, p, body) { // with its own clip
+  const inner = contentFoot(node, p, body); return p.clip === undefined ? inner : through(inner, edgeOf(p));
 }
 /** The same without the element's own clip. */
 function contentFoot(node, p, body) {
   if (node.children) {
     const parts = node.children.flatMap((c, i) => { const own = body && partOf(body, c, i); if (body && !own) return []; const q = propsAt(c, 0); return [[matrixOf(q), footOf(c, q, own)]]; });
-    return (m) => { let y = -Infinity; for (const [own, f] of parts) y = Math.max(y, f(mul(m, own))); return y; };
+    return { low: (m) => { let y = -Infinity; for (const [own, f] of parts) y = Math.max(y, f.low(mul(m, own))); return y; }, box: (m) => parts.reduce((b, [own, f]) => { const c = f.box(mul(m, own)); return c ? union(b, c) : b; }, undefined) };
   }
   if (node.type === 'circle') return lowest([[0, 0]], p.r);
   if (node.type === 'ellipse') return lowest([[0, 0]], p.w / 2, p.h / 2);
@@ -638,7 +641,7 @@ function tracePath(d) {
 function bounds(node, p, m, body) {
   const b = fullBounds(node, p, m, body);
   // The box in clipOf goes round the handles of curves, which lie outside them. What lands has to touch with the curve itself.
-  return b && p.clip !== undefined ? meet(b, boxOf(clipOf(p).loops().flat().map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]))) : b;
+  return b && p.clip !== undefined ? seenIn(b, boxOf(clipOf(p).loops().flat().map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]))) : b;
 }
 function fullBounds(node, p, m, body) {
   const { type } = node;
@@ -808,6 +811,8 @@ function place(x, y, rot, skew, sx, sy, px, py) {
 const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
 const union = (a, b) => (a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b);
 /** What two boxes have in common, or undefined when they do not meet. */
+/** What of box a lies in window b. A flat line has no height, and is seen all the same. */
+const seenIn = (a, b) => { const c = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]; return [0, 1].every((i) => c[i + 2] - c[i] > (a[i + 2] - a[i] > 1e-6 ? 1e-6 : -1e-6)) ? c : undefined; };
 const meet = (a, b) => { const c = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]; return c[2] - c[0] > 1e-6 && c[3] - c[1] > 1e-6 ? c : undefined; };
 /** The shape that `clip` cuts with, in the element's own coordinates. */
 function clipOf(p) {
@@ -874,6 +879,8 @@ function filterBox(box, m, canvas, reach, pad, always = false, nested = true) {
  * changes nothing limits the layer to the visible part. It is needed as soon as the box reaches half a
  * frame outside: boxes of turned shapes are too large, so the shape itself may be far beyond the edge.
  */
+/** Too far away to show, or turned inside out by the limits of `filterBox`. resvg panics on an empty area, so what has one is left out. */
+const isEmpty = (b) => !(b[2] - b[0] > 0.01 && b[3] - b[1] > 0.01);
 const reachesOut = (b, canvas) => [0, 1].some((i) => b[i] < -0.5 * canvas[i] || b[i + 2] > 1.5 * canvas[i]);
 const invert = (m) => { const d = m[0] * m[3] - m[1] * m[2]; return Math.abs(d) < 1e-9 ? undefined : [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]; };
 /**
@@ -888,11 +895,13 @@ function layer(tf, inner, p, box, m, parent, canvas, pad, defs, shadowInside) {
   const across = Math.hypot(m[0], m[1]), along = Math.hypot(m[2], m[3]), turned = Math.abs(m[1]) > 0.05 * across || Math.abs(m[2]) > 0.05 * along;
   const exact = Math.abs(m[0] * m[2] + m[1] * m[3]) > 0.35 * across * along || (turned && Math.abs(across - along) > 0.05 * Math.max(across, along)) || (shadowInside && (turned || m[0] < 0 || m[3] < 0));
   const nested = / (?:opacity|filter|clip-path)="/.test(inner), cut = filterBox(box, m, canvas, reach, pad, false, nested), own = effects(p, defs, cut, undefined, exact), limited = !own && see && reachesOut(b, canvas);
-  if (!(own ? cut !== box : limited) || !back || (Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9)) return `<g transform="${tf}"${see}${own || (limited ? layerLimit(box, m, canvas, pad, defs) : '')}>${inner}</g>`;
+  if (own && cut !== box && isEmpty(cut)) return '';
+  if (!(own ? cut !== box : limited) || !back || (Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9)) { const limit = own || (limited ? layerLimit(box, m, canvas, pad, defs) : ''); return limit === undefined ? '' : `<g transform="${tf}"${see}${limit}>${inner}</g>`; }
   const still = [1, 0, 0, 1, 0, 0], matrix = (q) => `matrix(${q.map((v) => Number(v.toPrecision(10))).join(' ')})`;
   // The renderer scales effects by these two factors, whatever the angle.
   const scale = [Math.hypot(m[0], m[2]), Math.hypot(m[1], m[3])];
-  const region = own ? effects(p, defs, filterBox(b, still, canvas, reach * zoomOf(m), pad, false, nested), scale, exact) : layerLimit(b, still, canvas, pad, defs);
+  const area = own && filterBox(b, still, canvas, reach * zoomOf(m), pad, false, nested); if (own && area !== b && isEmpty(area)) return '';
+  const region = own ? effects(p, defs, area, scale, exact) : layerLimit(b, still, canvas, pad, defs); if (region === undefined) return '';
   return `<g transform="${matrix(back)}"${see}${region}><g transform="${matrix(parent)}${tf}">${inner}</g></g>`;
 }
 
@@ -905,13 +914,15 @@ function clipped(inner, d, box, whole, m, canvas, reach, defs) {
   const cutter = (tf = '') => ` clip-path="${defs.add(`<clipPath id="ID"><path${tf} d="${d}"/></clipPath>`)}"`, back = reachesOut(mapBox(whole, m), canvas) && invert(m);
   if (!back) return `<g${cutter()}>${inner}</g>`;
   const matrix = (q) => ` transform="matrix(${q.map((v) => Number(v.toPrecision(10))).join(' ')})"`;
-  const cut = filterBox(mapBox(box, m), [1, 0, 0, 1, 0, 0], canvas, 0, reach, true); if (!(cut[2] - cut[0] > 0.01 && cut[3] - cut[1] > 0.01)) return ''; // all of it is too far away, and resvg panics on an empty area
-  const [x, y, r, b] = cut.map((v, i) => (i < 2 ? Math.floor(v) - 2 : Math.ceil(v) + 2));
+  const cut = filterBox(mapBox(box, m), [1, 0, 0, 1, 0, 0], canvas, 0, reach, true); if (isEmpty(cut)) return '';
+  // But never more than half a frame outside: what starts two frames from the edge of the layer it is in makes resvg panic. In pictures under 75 px the two pixels would be enough for that.
+  const [x, y, r, b] = cut.map((v, i) => (i < 2 ? Math.max(Math.floor(v) - 2, Math.ceil(-canvas[i] / 2)) : Math.ceil(v) + 2));
   return `<g${matrix(back)}${cutter(matrix(m))} filter="${defs.add(`<filter id="ID" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${x}" y="${y}" width="${r - x}" height="${b - y}"><feOffset dx="0" dy="0"/></filter>`)}"><g${matrix(m)}>${inner}</g></g>`;
 }
 
+/** Undefined when nothing of it can be seen. */
 function layerLimit(box, m, canvas, pad, defs) {
-  const cut = filterBox(box, m, canvas, 0, pad, true);
+  const cut = filterBox(box, m, canvas, 0, pad, true); if (cut !== box && isEmpty(cut)) return undefined;
   return cut === box ? '' : ` filter="${defs.add(`<filter id="ID" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${num(cut[0])}" y="${num(cut[1])}" width="${num(cut[2] - cut[0])}" height="${num(cut[3] - cut[1])}"><feOffset dx="0" dy="0"/></filter>`)}"`;
 }
 
@@ -923,7 +934,7 @@ function labelBox(p) {
 function drawLabel(p, defs, o = 1) {
   if (p.box === undefined || !String(p.text).trim() || o <= 0.001) return '';
   const { cr, fill } = labelOf(p.box), b = labelBox(p), w = b[2] - b[0], h = b[3] - b[1];
-  return `<rect x="${num(b[0])}" y="${num(b[1])}" width="${num(w)}" height="${num(h)}" rx="${num(Math.min(cr, w / 2, h / 2))}" fill="${paint(fill, defs, b)}"${o < 0.999 ? ` opacity="${num(o)}"` : ''}/>`;
+  return `<rect x="${num(b[0])}" y="${num(b[1])}" width="${num(w)}" height="${num(h)}" rx="${num(Math.min(cr, w / 2, h / 2))}" fill="${paint(fill, defs, b)}"${o < 0.999 ? ` fill-opacity="${num(o)}"` : ''}/>`; // not opacity, which would take a layer of its own
 }
 
 function outline(type, p) {
@@ -1050,7 +1061,8 @@ function renderPieces(node, p, t, defs, m, canvas, pad) {
     const full = mul(m, place(cx + q.x, cy + q.y, q.rot, 0, q.s, q.s * q.sy, cx, cy));
     if (!onScreen(box, full, canvas, pad)) return '';
     const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)} ${num(q.s * q.sy)})translate(${num(-cx)} ${num(-cy)})"`;
-    const runs = textRuns(piece.text, p), look = `${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q), pad)) || (q.o < 0.999 && reachesOut(mapBox(box, full), canvas) ? layerLimit(box, full, canvas, pad, defs) : '')}`;
+    const area = filterBox(box, full, canvas, effectReach(q), pad); if (area !== box && isEmpty(area)) return '';
+    const runs = textRuns(piece.text, p), look = `${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, area) || (q.o < 0.999 && reachesOut(mapBox(box, full), canvas) ? layerLimit(box, full, canvas, pad, defs) ?? '' : '')}`;
     if (runs.length > 1) return `<g${look}>${drawRuns(runs, p, x, y, rows.get(piece.y))}</g>`;
     return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${look}${runs[0].attrs}${textSize(p)}${rows.get(piece.y)}>${esc(piece.text)}</text>`;
   }).join('');
@@ -1250,7 +1262,7 @@ function audit(scene) {
   if (passed.length) out.push(`${passed.length > 1 ? 'texts' : 'text'} ${passed.slice(0, 6).join(', ')} ${passed.length > 6 ? `and ${passed.length - 6} more ` : ''}${passed.length > 1 ? 'are' : 'is'} cut off by the frame edge most of the time, because the camera is moving past; let it arrive first and rest there (key the same x and y twice), show the text later, or pin it to the screen with "depth":0`);
   // A list that scrolls is cut by its window now and then. Text that stands still and is always cut was not meant to be.
   const worst = new Map(); for (const c of cutting.values()) if (c.still && c.over > (worst.get(c.x.node)?.over ?? 0)) worst.set(c.x.node, c);
-  for (const { x, over } of worst.values()) out.push(`text ${name(x)} is cut off by the "clip" around it, by ${Math.round(over)}px; make the clip larger or the text smaller`);
+  out.push(...new Set([...worst.values()].map(({ x, over }) => `text ${name(x)} is cut off by the "clip" around it, by ${Math.round(over)}px; make the clip larger or the text smaller`))); // copies with the same words are one mistake
   // Copies made by rep or use share one original, which counts as shown when any copy is. Children
   // are only listed when their parent shows, because otherwise the parent is the thing to fix.
   const shown = new Map(), visited = new Set();
@@ -1450,7 +1462,7 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, p
   if (p.skew) tf += `skewX(${num(p.skew)})`;
   if (sx !== 1 || sy !== 1) tf += `scale(${num(sx)} ${num(sy)})`;
   if (p.px || p.py) tf += `translate(${num(-p.px)} ${num(-p.py)})`;
-  return { svg: layer(`${cam?.tf ?? ''}${tf}`, inner, p, box, full, parent, canvas, pad, defs, defs.shadows > shadows), box: mapBox(box, local) };
+  const svg = layer(`${cam?.tf ?? ''}${tf}`, inner, p, box, full, parent, canvas, pad, defs, defs.shadows > shadows); return svg ? { svg, box: mapBox(box, local) } : null;
 }
 
 /** How the camera moves elements at time t, by their depth; undefined while it is in its place. */

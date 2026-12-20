@@ -54,3 +54,17 @@ test('a thrown thing seen through a turned rectangle lands with the corner of th
     assert.ok(Math.abs(row - 600) <= 1, `${w}x${h} turned by ${rot}: lowest row ${row}`);
   }
 });
+
+test('a flat line inside a clip counts as part of what lands', () => {
+  const el = [{ t: 'line', pts: [[-60, 0], [60, 0]], y: 80, sw: 6, stroke: '#fff' }], thing = { t: 'group', x: 600, y: 200, clip: 'rect 200 200', el };
+  for (const way of [{ fly: { speed: 300, angle: -80, floor: 600, bounce: 0.3 } }, { fall: { floor: 600, bounce: 0.3 } }]) { const row = lowest([{ ...thing, ...way }], 5.9); assert.ok(Math.abs(row - 603) <= 1, `${Object.keys(way)}: lowest row ${row}`); } // half of its stroke lies below the floor, as without a clip
+});
+
+test('clips inside each other do not multiply the time a throw takes to prepare', () => {
+  let el = { t: 'rect', w: 80, h: 40 }; for (let i = 0; i < 6; i++) el = { t: 'group', rot: 10, clip: `rect ${90 + i * 5} ${60 + i * 5} 8`, el: [el] };
+  const start = performance.now(); compileScene({ dur: 5, el: [{ t: 'group', x: 600, y: 300, spin: 300, fly: { speed: 500, spread: 60, floor: 600, bounce: 0.4 }, rep: { n: 10 }, el: [el] }] }); assert.ok(performance.now() - start < 2000); // it was 4000 to 25000, and is 20 with nothing else running
+});
+
+test('copies with the same words cut off by a clip are one note', () => {
+  const all = notes([{ t: 'group', x: 640, y: 360, clip: 'rect 200 600', el: [{ t: 'text', size: 40, rep: { y: 60, vals: { text: Array(8).fill('The same very long words') } } }] }]); assert.equal(all.filter((n) => n.includes('cut off')).length, 1);
+});

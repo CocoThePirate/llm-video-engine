@@ -27,6 +27,9 @@ test('clip: only what is inside the shape is drawn', () => {
 test('clip: large and turned layers outside the picture do not crash the renderer', () => {
   // A crash there ends the whole process, so it is tried in another one.
   const scenes = [
+    {"size":[64,64],"scenes":[{"dur":1.2,"el":[{"t":"group","el":[{"t":"group","el":[{"t":"rect","w":886.6,"h":424.6,"x":939.3,"y":-1106,"o":0.8,"s":5.1,"rep":{"n":5,"x":417.7,"y":281.8},"rot":-155.6}],"x":1820.3,"clip":"star 5 200","blur":3.7,"s":5.5,"rep":{"n":5,"x":-273.4},"rot":69}],"x":-1027.7}]}],"el":[{"t":"text","text":"Hello world"}]},
+    {"dur":7,"el":[{"t":"group","s":2.47,"glow":"20 #0ff","el":[{"t":"text","text":"need fewer words","size":64,"x":640,"split":"word","in":"rise 0.5","box":"78.11 40.89 rad #fff #08f"}]}],"size":[300,1200]},
+    {"size":[64,64],"scenes":[{"dur":1.2,"el":[{"t":"group","el":[{"t":"group","el":[{"t":"circle","r":295.6,"x":-492.4,"y":1108.8,"shadow":"2.6 10.8 10.5 #0005","s":4.5,"rep":{"n":3,"x":-106.7}}],"x":1256.7,"y":-447.8,"s":0.3,"rep":{"n":6,"x":-44.5,"y":255.6},"rot":112.3}],"x":-544.8,"clip":"M-300 0L300 -20L0 250","glow":"40 #0ff","s":2.1}]}],"el":[{"t":"rect","w":137.1,"h":528.7}]},
     {"dur":1,"size":[2000,100],"el":[{"t":"path","d":"star 5 120","y":364.2,"clip":"circle 206.7","glow":"38.8 #0ff","blur":20.5,"s":1.5}]},
     {"dur":2,"size":[64,64],"el":[{"t":"group","el":[{"t":"group","el":[{"t":"circle","r":130.5,"shadow":"-3.4 7.4 15 #0005","k":{"2":{"x":-1566.7,"y":1420.4,"s":2.2,"clip":"circle 339.7"}}}],"x":2175.9,"s":2.5,"rep":{"n":6,"x":131.5,"y":103.9},"rot":101.4,"skew":49.6}],"rot":173.1}]},
     {"size":[64,64],"scenes":[{"dur":1.2,"el":[{"t":"group","el":[{"t":"rect","w":320.9,"h":856.4,"x":-439.5,"y":248.9,"clip":"rect 720.6 517 14.4","glow":"33.6 #0ff","s":5.6,"rot":-69.7}],"y":-73.3,"s":1.1,"rep":{"n":6,"y":391.5,"rot":-14.1}}]}]},
@@ -37,7 +40,7 @@ test('clip: large and turned layers outside the picture do not crash the rendere
     { dur: 1, size: [1920, 300], el: [{ t: 'group', o: 0.52, s: 5.58, rot: -15.95, glow: '20.58 #0ff', el: [{ t: 'group', x: 400, y: 360, shadow: '0 10 16 #0005', el: [{ t: 'rect', w: 340, h: 520 }, { t: 'group', x: -30, y: -50, clip: 'rect 220 340 14', el: [{ t: 'rect', w: 220, h: 340, fill: '#123' }] }] }] }] },
   ];
   const code = `import { compileScene } from ${JSON.stringify(new URL('../src/scene.js', import.meta.url).href)}; import { renderPng } from ${JSON.stringify(new URL('../src/raster.js', import.meta.url).href)}; import { lightGlows } from ${JSON.stringify(new URL('../src/glow.js', import.meta.url).href)};
-    for (const s of ${JSON.stringify(scenes)}) for (const scale of [0.1, 0.25, 1]) { const svg = compileScene(s).svgAt(0, scale); renderPng(svg); renderPng(lightGlows(svg, 0.8)); } console.log('drawn');`;
+    for (const s of ${JSON.stringify(scenes)}) for (const [t, scale] of [[0, 0.1], [0, 0.25], [0, 1], [0.9, 0.1]]) { const svg = compileScene(s).svgAt(t, scale); renderPng(svg); renderPng(lightGlows(svg, 0.8)); } console.log('drawn');`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 60_000 }); assert.equal(r.stdout.trim(), 'drawn', r.stderr.slice(0, 300));
 });
 
