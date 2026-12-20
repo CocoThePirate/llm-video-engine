@@ -205,6 +205,16 @@ test('group colours reach children without their own, but never fill lines', () 
   assert.match(s, /fill="#abcdef"/);
 });
 
+test('a short press that begins creeping at 0 is pointed out, once for all', () => {
+  const key = (id, at, more) => ({ t: 'rect', id, w: 70, h: 200, x: 300, y: 500, k: { [at]: { y: 508 }, [at + 0.3]: { y: 500 } }, ...more }), notes = (...el) => compileScene({ dur: 9, el }).warnings;
+  assert.deepEqual(notes(key('w1', 1.7)), ['"w1" changes "y" slowly from 0 to 1.7s and is back at 2s; if it should wait first, repeat the starting value shortly before, e.g. "1.5":{"y":500}']);
+  const piano = notes(...Array.from({ length: 8 }, (_, i) => key(`w${i}`, 2 + i * 0.5))); assert.equal(piano.length, 1); assert.match(piano[0], /^"w0" changes "y" slowly .* \(so do "w1", "w2", "w3", "w4", "w5" and 2 more\); if it should wait/);
+  assert.equal(notes(key('copy', 3, { rep: { n: 5, x: 80 } })).length, 1);
+  // Waits first, is meant to be slow, speeds up late, goes on elsewhere, beats in a loop, or jumps.
+  for (const k of [{ 1.5: { y: 500 }, 1.7: { y: 508 }, 2: { y: 500 } }, { 2: { y: 300 }, 4: { y: 500 } }, { 3: { y: 300, e: 'in' }, 3.3: { y: 500 } }, { 3: { y: 300 }, 3.3: { y: 400 } }, { 3: { y: 300, e: 'hold' }, 3.3: { y: 500, e: 'hold' } }, { 0.5: { y: 508 }, 0.6: { y: 500 } }]) assert.deepEqual(notes(key('fine', 9, { k })), [], JSON.stringify(k));
+  assert.deepEqual(notes(key('beat', 1.5, { loop: 2 })), []);
+});
+
 test('keys that a loop can never reach are pointed out', () => {
   const warn = (extra) => compileScene({ dur: 4, el: [{ ...dot, x: 99, y: 99, ...extra }] }).warnings.join();
   assert.match(warn({ loop: 1, k: { 2: { y: 5 }, 3: { y: 50 } } }), /"d" loops every 1s, so its keys after that never play/);

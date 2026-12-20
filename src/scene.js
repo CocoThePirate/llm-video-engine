@@ -175,6 +175,19 @@ function compileElement(spec, where, ctx) {
     const note = `${called} has "${p}" in one key only (${Number(time)}s) and no starting value, so it is ${typeof v === 'object' || String(v).length > 24 ? 'the same' : v} all the time; ${DEFAULTS[p] === undefined ? `set the "${p}" it starts with` : `set what it starts with, e.g. "${p}":${hidden ? 0 : DEFAULTS[p]}`}`;
     ctx.notes.push(note);
   }
+  // A piano key that is pressed at 7s and back at 7.3s sank for seven seconds, because its starting value counts as a key at 0.
+  for (const p of spec.loop > 0 ? [] : Object.keys(tracks)) {
+    const keys = Object.entries(spec.k).filter(([, c]) => c?.[p] !== undefined).map(([time, c]) => [Number(time), c[p], c.e]).sort((a, b) => a[0] - b[0]);
+    if (spec[p] !== undefined && keys[0]?.[0] > 0) keys.unshift([0, spec[p]]);
+    if (keys.length < 3 || keys[0][0] !== 0 || ctx.oneKey.has(`${where} slow`)) continue;
+    const [[, from], [there, v, e], [back, again]] = keys, same = (a, b) => String(a) === String(b);
+    if (there < 1 || back - there > Math.min(1, there / 4) || same(from, v) || !same(from, again) || ['hold', 'in', 'in3'].includes(e)) continue;
+    ctx.oneKey.add(`${where} slow`);
+    // All the keys of a piano are one mistake, so they share one note.
+    const slow = (ctx.slow ??= { at: ctx.notes.push('') - 1, names: [], first: `"${p}" slowly from 0 to ${num(there)}s and is back at ${num(back)}s`, fix: `"${num(Math.max(there / 2, there - 0.2))}":{"${p}":${JSON.stringify(from)}}` });
+    slow.names.push(called); const more = slow.names.slice(1);
+    ctx.notes[slow.at] = `${slow.names[0]} changes ${slow.first}${more.length ? ` (so ${more.length > 1 ? 'do' : 'does'} ${more.slice(0, 5).join(', ')}${more.length > 5 ? ` and ${more.length - 5} more` : ''})` : ''}; if it should wait first, repeat the starting value shortly before, e.g. ${slow.fix}`;
+  }
   if ([node.enter, node.exit].some((q) => q?.name === 'draw') && type !== 'line' && (['text', 'group', 'use'].includes(type) || (spec.stroke === undefined && !tracks.stroke && !(ctx.stroked && spec.fill === undefined)))) {
     ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} uses "draw", which only works on lines and on shapes with a stroke`);
   }
