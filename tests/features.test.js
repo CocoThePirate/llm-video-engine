@@ -8,6 +8,15 @@ import { compileScene } from '../src/scene.js';
 const svg = (el, t, top) => compileScene({ dur: 4, el: [el], ...top }).svgAt(t);
 const dot = { id: 'd', t: 'circle', r: 5 };
 
+test('copies delayed along a path each stay on it, as the guide says of a train', () => {
+  const d = 'M100 500Q400 100 700 400Q900 600 1200 300', wagon = (more) => ({ t: 'group', along: d, turn: true, p: 0, k: { 6: { p: 1, e: 'lin' } }, el: [{ t: 'rect', w: 80, h: 40 }], ...more });
+  const places = (el, t) => [...compileScene({ dur: 8, el: [el] }).svgAt(t).matchAll(/transform="([^"]+)"/g)].map((m) => m[1]);
+  for (const t of [2, 3.5, 5]) {
+    const train = places(wagon({ rep: { n: 4, at: 0.4 } }), t), alone = [0, 1, 2, 3].flatMap((i) => places(wagon(), t - i * 0.4));
+    assert.equal(new Set(alone).size >= 4, true); for (const place of alone) assert.ok(train.includes(place), `${place} at ${t}`);
+  }
+});
+
 test('a preset can be given an ease, so a drawn line keeps pace with what moves along it', () => {
   const at = (el, t) => compileScene({ dur: 5, el: [el] }).svgAt(t), line = { t: 'line', pts: [[100, 500], [400, 200], [1100, 600]], stroke: '#fff', sw: 6, dash: '16 10' };
   for (const t of [1, 2, 3]) {
