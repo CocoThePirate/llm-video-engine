@@ -164,6 +164,13 @@ function compileElement(spec, where, ctx) {
     // Typing spreads the characters over the preset's duration; other presets overlap.
     node.stagger = spec.stagger ?? (node.enter?.name === 'type' ? node.enter.length / Math.max(1, node.pieces.length) : unit === 'char' ? 0.03 : 0.1);
   }
+  // One late key and no starting value: the value holds from the start, so nothing moves. A rocket stage lay on its side that way.
+  for (const p of Object.keys(tracks)) {
+    const keys = Object.entries(spec.k).filter(([, c]) => c?.[p] !== undefined), [[time, only]] = keys, v = only[p];
+    if (spec[p] !== undefined || keys.length > 1 || !(Number(time) > 0) || v === DEFAULTS[p]) continue;
+    const note = `${called} has "${p}" in one key only (${Number(time)}s) and no starting value, so it is ${typeof v === 'object' || String(v).length > 24 ? 'the same' : v} all the time; ${DEFAULTS[p] === undefined ? `set the "${p}" it starts with` : `set what it starts with, e.g. "${p}":${DEFAULTS[p]}`}`;
+    if (!ctx.notes.includes(note)) ctx.notes.push(note);
+  }
   if ([node.enter, node.exit].some((q) => q?.name === 'draw') && type !== 'line' && (['text', 'group', 'use'].includes(type) || (spec.stroke === undefined && !tracks.stroke && !(ctx.stroked && spec.fill === undefined)))) {
     ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} uses "draw", which only works on lines and on shapes with a stroke`);
   }

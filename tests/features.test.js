@@ -8,6 +8,14 @@ import { compileScene } from '../src/scene.js';
 const svg = (el, t, top) => compileScene({ dur: 4, el: [el], ...top }).svgAt(t);
 const dot = { id: 'd', t: 'circle', r: 5 };
 
+test('a property with one late key and no starting value is reported, because it never changes', () => {
+  const notes = (el) => compileScene({ dur: 14, el: [el].flat() }).warnings, box = { id: 'stage', t: 'rect', x: 640, y: 360, w: 60, h: 80 };
+  assert.deepEqual(notes({ ...box, k: { 10: { y: 360 }, 12.5: { y: 600, rot: 80 } } }), ['"stage" has "rot" in one key only (12.5s) and no starting value, so it is 80 all the time; set what it starts with, e.g. "rot":0']);
+  assert.match(notes({ ...box, k: { 5: { fill: '#f00' } } }).join(), /"fill" in one key only \(5s\).*set the "fill" it starts with$/);
+  assert.equal(notes({ id: 'bars', t: 'rect', y: 360, h: 80, k: { 3: { x: 600 } }, rep: { n: 4, y: 10, vals: { w: [5, 6, 7, 8] } } }).filter((n) => /one key only/.test(n)).length, 1);
+  for (const more of [{ rot: 0, k: { 12: { rot: 80 } } }, { k: { 0: { rot: 80 } } }, { k: { 3: { o: 0 }, 3.4: { o: 1 } } }, { k: { 1: { y: 300, s: 1 } } }, { osc: { rot: [5, 2] } }]) assert.deepEqual(notes({ ...box, ...more }), [], JSON.stringify(more));
+});
+
 test('copies delayed along a path each stay on it, as the guide says of a train', () => {
   const d = 'M100 500Q400 100 700 400Q900 600 1200 300', wagon = (more) => ({ t: 'group', along: d, turn: true, p: 0, k: { 6: { p: 1, e: 'lin' } }, el: [{ t: 'rect', w: 80, h: 40 }], ...more });
   const places = (el, t) => [...compileScene({ dur: 8, el: [el] }).svgAt(t).matchAll(/transform="([^"]+)"/g)].map((m) => m[1]);
