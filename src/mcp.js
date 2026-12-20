@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// MCP server (stdio). Returns paths and metrics only, never image or video bytes.
+import { existsSync, readFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { createVideo, previewSheet, ROOT } from './pipeline.js';
+
+const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+const server = new McpServer({ name: 'llm-video-engine', version });
+
+// Models sometimes send the scene as a JSON string; accept both rather than failing the call.
+const scene = z.union([z.record(z.string(), z.any()), z.string()]).describe('Scene spec object. Call scene_guide once first if you have not seen the format.');
+const parse = (s) => {
+  if (typeof s !== 'string') return s;
+  try { return JSON.parse(s); } catch (e) { throw new Error(`scene is not valid JSON: ${e.message}`); }
+};
+
+const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
+
+// Renders already use every core, so run them one after another.
+let queue = Promise.resolve();
+const tool = (fn) => (args) => {
+  const job = queue.then(() => fn(args)).then(reply, (err) => ({ isError: true, ...reply(String(err.message).slice(0, 2000)) }));
+  queue = job;
+  return job;
+};
+
+function safeOutput(path) {
+  if (!path) return undefined;
+  const full = isAbsolute(path) ? resolve(path) : resolve(ROOT, 'output', path);
+  const rel = relative(join(ROOT, 'output'), full);
+  const ours = !rel.startsWith('..') && !isAbsolute(rel);
+  if (!ours && existsSync(full)) throw new Error(`refusing to overwrite existing file: ${full}`);
+  return full;
+}
+
+server.registerTool('scene_guide', {
+  title: 'Scene format guide',
+  description: 'Returns the compact scene format (element types, properties, keyframes, easing, camera). Read once before the first create_video call.',
+  inputSchema: {},
+}, tool(async () => readFileSync(join(ROOT, 'SCENE.md'), 'utf8')));
+
+server.registerTool('create_video', {
+  title: 'Create video',
+  description: 'Render a sparse vector keyframe scene to a smooth MP4 locally. Returns the file path and render metrics.',
+  inputSchema: {
+    scene,
+    output: z.string().optional().describe('Output .mp4 path. A bare file name is saved in the engine output folder.'),
+    mode: z.enum(['vector', 'hybrid', 'rife']).optional().describe('vector (default): exact and fastest. hybrid: RIFE doubles the frame rate. rife: experimental, ghosts on large motion.'),
+  },
+}, tool(({ scene: s, output, mode }) => createVideo(parse(s), { output: safeOutput(output), mode })));
+
+server.registerTool('preview_video', {
+  title: 'Preview scene',
+  description: 'Quickly render a few moments of a scene into one small JPEG contact sheet to check composition. Returns the image path.',
+  inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments.') },
+}, tool(({ scene: s, times }) => previewSheet(parse(s), { times })));
+
+await server.connect(new StdioServerTransport());

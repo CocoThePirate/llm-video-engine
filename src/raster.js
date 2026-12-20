@@ -10,7 +10,7 @@ import { compileScene } from './scene.js';
 // milliseconds a frame, so name the few files we use and only scan when none exist.
 const WIN = join(process.env.WINDIR || 'C:\\Windows', 'Fonts');
 const FONT_FILES = [
-  ...['segoeui', 'segoeuib', 'seguisb', 'ariblk', 'georgia', 'georgiab', 'consola', 'consolab'].map((f) => join(WIN, `${f}.ttf`)),
+  ...['segoeui', 'segoeuib', 'seguisb', 'seguibl', 'ariblk', 'georgia', 'georgiab', 'consola', 'consolab'].map((f) => join(WIN, `${f}.ttf`)),
   '/System/Library/Fonts/Helvetica.ttc', '/System/Library/Fonts/Menlo.ttc', '/System/Library/Fonts/Supplemental/Arial Black.ttf', '/System/Library/Fonts/Supplemental/Georgia.ttf',
   ...['DejaVuSans', 'DejaVuSans-Bold', 'DejaVuSerif', 'DejaVuSansMono'].map((f) => `/usr/share/fonts/truetype/dejavu/${f}.ttf`),
 ].filter((f) => existsSync(f));

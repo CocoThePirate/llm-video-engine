@@ -25,7 +25,8 @@ const FONTS = {
   sans: "'Segoe UI', 'Helvetica Neue', Arial, 'DejaVu Sans', sans-serif",
   serif: "Georgia, 'Times New Roman', 'DejaVu Serif', serif",
   mono: "Consolas, Menlo, 'DejaVu Sans Mono', monospace",
-  display: "'Arial Black', Impact, 'Segoe UI Black', 'DejaVu Sans', sans-serif",
+  // resvg registers ariblk.ttf under the family "Arial", so both names are needed.
+  display: "'Arial Black', Arial, Impact, 'DejaVu Sans', sans-serif",
 };
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -71,9 +72,10 @@ function buildTracks(base, k, where, problems) {
     }
   }
   for (const [p, list] of Object.entries(lists)) {
-    // The static value is an implicit key at 0, so {x:100, k:{1:{x:500}}} moves from 100 to 500.
-    const start = base[p] ?? DEFAULTS[p];
-    if (list[0].t > 0 && start !== undefined) list.unshift({ t: 0, v: start });
+    // A static value the author wrote is an implicit key at 0, so {x:100, k:{1:{x:500}}} moves
+    // from 100 to 500. Without one, the first key's value holds from the start: an element keyed
+    // {"3":{"o":0},"3.4":{"o":1}} must stay hidden until 3s, not fade out from the default of 1.
+    if (list[0].t > 0 && base[p] !== undefined) list.unshift({ t: 0, v: base[p] });
     tracks[p] = makeTrack(p, list);
   }
   return tracks;

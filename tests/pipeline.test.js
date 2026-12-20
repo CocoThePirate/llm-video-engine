@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { createVideo, findRife, probe, ROOT, run } from '../src/pipeline.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'lve-test-'));
+test.after(() => rmSync(dir, { recursive: true, force: true }));
+const scene = { size: [320, 180], fps: 30, dur: 1, bg: '#204080', el: [{ id: 'c', t: 'circle', r: 30, y: 90, fill: '#ffffff', k: { 0: { x: 40 }, 1: { x: 280, e: 'lin' } } }] };
+
+/** Read one pixel of one frame back out of a finished mp4. */
+async function pixel(file, frame, x, y) {
+  const out = join(dir, `px-${frame}-${x}.raw`);
+  await run('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vf', `select=eq(n\\,${frame}),scale=in_color_matrix=bt709:in_range=tv,format=rgb24,crop=2:2:${x}:${y}`, '-frames:v', '1', '-f', 'rawvideo', out]);
+  const { readFileSync } = await import('node:fs');
+  return [...readFileSync(out).subarray(0, 3)];
+}
+const close = (got, want, eps = 8) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) <= eps, `pixel ${got} is not close to ${want}`));
+
+test('vector mode writes a web-compatible mp4 with the right pixels', async () => {
+  const r = await createVideo(scene, { output: join(dir, 'v.mp4') });
+  const p = await probe(r.path);
+  assert.deepEqual([p.codec, p.pix_fmt, p.width, p.height, p.frames, p.duration, p.audio], ['h264', 'yuv420p', 320, 180, 30, 1, false]);
+  close(await pixel(r.path, 15, 160, 90), [255, 255, 255]);
+  close(await pixel(r.path, 15, 20, 20), [0x20, 0x40, 0x80]);
+});
+
+test('audio is padded to the video length, and a missing file is a clear error', async () => {
+  const wav = join(dir, 'a.wav');
+  await run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=440:duration=0.3', wav]);
+  const p = await probe((await createVideo({ ...scene, audio: wav }, { output: join(dir, 'a.mp4') })).path);
+  assert.equal(p.audio, true);
+  assert.ok(Math.abs(p.duration - 1) < 0.1);
+  await assert.rejects(createVideo({ ...scene, audio: join(dir, 'nope.wav') }, { output: join(dir, 'b.mp4') }), /audio file not found/);
+});
+
+test('a failed encode rejects promptly and leaves no partial file', { timeout: 30_000 }, async () => {
+  await assert.rejects(createVideo(scene, { output: join(dir, 'bad.mp4'), preset: 'not-a-preset' }));
+  assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith('bad')), []);
+});
+
+test('RIFE failure falls back to vector mode and says so', async () => {
+  process.env.RIFE_PATH = join(dir, 'missing.exe');
+  try {
+    const r = await createVideo(scene, { output: join(dir, 'f.mp4'), mode: 'hybrid' });
+    assert.equal(r.mode, 'vector');
+    assert.match(r.notes[0], /RIFE/);
+  } finally { delete process.env.RIFE_PATH; }
+});
+
+test('hybrid mode runs real RIFE and cleans up its frames', { skip: !findRife() && 'RIFE is not installed' }, async () => {
+  const r = await createVideo(scene, { output: join(dir, 'h.mp4'), mode: 'hybrid' });
+  assert.equal(r.mode, 'hybrid');
+  assert.equal((await probe(r.path)).frames, 30);
+  assert.deepEqual(readdirSync(join(ROOT, 'interpolated')).filter((f) => f.startsWith('job-')), []);
+});
+
+test('MCP server: small text replies, real file, useful errors, no overwriting', { timeout: 60_000 }, async () => {
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'src', 'mcp.js')], stderr: 'inherit' }));
+  try {
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['create_video', 'preview_video', 'scene_guide']);
+    const call = async (name, args) => { const r = await client.callTool({ name, arguments: args }); assert.equal(r.content.length, 1); assert.equal(r.content[0].type, 'text'); return { error: !!r.isError, text: r.content[0].text }; };
+
+    const made = await call('create_video', { scene, output: join(dir, 'm.mp4') });
+    assert.equal(made.error, false, made.text);
+    assert.ok(made.text.length < 600, `reply is ${made.text.length} characters`);
+    assert.ok(existsSync(JSON.parse(made.text).path));
+
+    const asString = await call('create_video', { scene: JSON.stringify(scene), output: join(dir, 'm2.mp4') });
+    assert.equal(asString.error, false, asString.text);
+
+    const bad = await call('create_video', { scene: { dur: 1, el: [{ t: 'circel', r: 4 }] } });
+    assert.ok(bad.error && /unknown type/.test(bad.text));
+
+    writeFileSync(join(dir, 'keep.mp4'), 'precious');
+    const blocked = await call('create_video', { scene, output: join(dir, 'keep.mp4') });
+    assert.ok(blocked.error && /refusing to overwrite/.test(blocked.text));
+    assert.equal(statSync(join(dir, 'keep.mp4')).size, 8);
+
+    const sheet = await call('preview_video', { scene, times: [0, 0.5] });
+    assert.equal(sheet.error, false, sheet.text);
+    assert.ok(existsSync(JSON.parse(sheet.text).path));
+    assert.match((await call('scene_guide', {})).text, /create_video|"el"/);
+  } finally { await client.close(); }
+});
