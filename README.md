@@ -60,7 +60,7 @@ Then ask for something like: *"Make an 8 second video explaining how rain forms,
 | `preview_video` | renders a few moments into one small JPEG |
 | `create_video` | renders the MP4 and returns its path and timings |
 
-Replies contain paths, numbers and short notes only, never image or video data. Notes point out problems Claude cannot see, such as text that runs off the frame, overlaps other text, is covered or is too close in colour to its background, or an element that never appears.
+Replies contain paths, numbers and short notes only, never image or video data. Notes point out problems Claude cannot see, such as text that runs off the frame, overlaps other text, is covered or is too close in colour to its background, an element that never appears, or ground that ends where the camera goes.
 
 ## Use it from the command line
 
@@ -79,7 +79,7 @@ node src/cli.js render benchmarks/ball.json -o ball.mp4
 ]}
 ```
 
-Longer videos are made of several `scenes`, each with its own clock, background and transition; see `examples/flight.json`.
+Longer videos, up to five minutes, are made of several `scenes`, each with its own clock, background, camera and transition; see `examples/flight.json`.
 
 ## Modes
 
@@ -98,6 +98,6 @@ Vector mode streams frames straight to ffmpeg and writes no image files. RIFE mo
 ## Layout
 
 - `src/scene.js` scene validation and drawing, `tween.js` easing and keyframes, `path.js` shapes and morphing, `presets.js`, `physics.js`, `fonts.js`, `colors.js`, `glow.js`, `audio.js`
-- `src/raster.js` parallel rendering, `pipeline.js` video output, `mcp.js` and `cli.js` entry points
-- `examples/` finished scenes to copy from: bar charts (upright and lying), a pie chart, a history of flight in four scenes, a line chart, a rain explainer, a planet tour, a weather report and a rocket launch
+- `src/readable.js` finds text that cannot be read, `raster.js` parallel rendering, `pipeline.js` video output, `mcp.js` and `cli.js` entry points
+- `examples/` finished scenes to copy from: bar charts (upright and lying), a pie chart, a history of flight in four scenes, a vertical quiz, a sorting algorithm, a line chart, a rain explainer, a planet tour, a weather report and a rocket launch
 - `benchmarks/` test scenes and timing history, `scripts/` benchmark, report, fuzzer (`npm run fuzz -- 60 1`: seconds, seed) and RIFE installer

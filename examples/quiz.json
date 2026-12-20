@@ -1,0 +1,24 @@
+{"size":[1080,1920],"audio":{"music":"upbeat","vol":0.4},
+"scenes":[
+{"dur":7,"bg":"lin 90 #101a33 #1d2d55","sfx":{"0.3":"whoosh","6.5":"thud"},"el":[
+{"id":"q","t":"text","text":"Which planet is the largest in our solar system?","size":72,"weight":700,"wrap":900,"x":540,"y":460,"in":"rise 0 0.6"},
+{"id":"ansA","t":"group","x":540,"y":960,"in":"rise 0.5 0.4","el":[{"id":"ansAr","t":"rect","w":880,"h":130,"cr":28,"fill":"#2c4a86"},{"id":"ansAt","t":"text","text":"A  Mars","size":50,"weight":600}]},
+{"id":"ansB","t":"group","x":540,"y":1120,"in":"rise 0.9 0.4","el":[{"id":"ansBr","t":"rect","w":880,"h":130,"cr":28,"fill":"#2c4a86"},{"id":"ansBt","t":"text","text":"B  Jupiter","size":50,"weight":600}]},
+{"id":"ansC","t":"group","x":540,"y":1280,"in":"rise 1.3 0.4","el":[{"id":"ansCr","t":"rect","w":880,"h":130,"cr":28,"fill":"#2c4a86"},{"id":"ansCt","t":"text","text":"C  Venus","size":50,"weight":600}]},
+{"id":"ringT","t":"path","d":"circle 90","x":540,"y":1560,"fill":"none","stroke":"#2c4a86","sw":18},
+{"id":"ring","t":"path","d":"circle 90","x":540,"y":1560,"fill":"none","stroke":"#ffb347","sw":18,"cap":"flat","trim":1,"k":{"6":{"trim":0,"e":"lin"}}},
+{"id":"num","t":"text","text":"{n}","n":6,"size":90,"weight":700,"x":540,"y":1560,"k":{"6":{"n":0,"e":"lin"}}},
+{"id":"lbl","t":"text","text":"Time left","size":36,"x":540,"y":1700,"fill":"#c9d6f2"}
+]},
+{"dur":5,"bg":"lin 90 #101a33 #1d2d55","sfx":{"0.4":"ding"},"el":[
+{"id":"tu","t":"text","text":"Time's up!","size":80,"weight":700,"x":540,"y":460,"fill":"#ffb347","in":"pop 0 0.3"},
+{"id":"rA","t":"group","x":540,"y":960,"o":1,"k":{"0.2":{"o":0.35}},"el":[{"id":"rAr","t":"rect","w":880,"h":130,"cr":28,"fill":"#2c4a86"},{"id":"rAt","t":"text","text":"A  Mars","size":50,"weight":600}]},
+{"id":"rB","t":"group","x":540,"y":1120,"s":1,"k":{"0.4":{"s":1.06,"e":"back"}},"el":[{"id":"rBr","t":"rect","w":880,"h":130,"cr":28,"fill":"#2c4a86","k":{"0.4":{"fill":"#2fbf71"}}},{"id":"rBt","t":"text","text":"B  Jupiter","size":50,"weight":600}]},
+{"id":"rC","t":"group","x":540,"y":1280,"o":1,"k":{"0.2":{"o":0.35}},"el":[{"id":"rCr","t":"rect","w":880,"h":130,"cr":28,"fill":"#2c4a86"},{"id":"rCt","t":"text","text":"C  Venus","size":50,"weight":600}]}
+]},
+{"dur":6,"bg":"lin 90 #101a33 #1d3a2f","sfx":{"0.2":"rise"},"el":[
+{"id":"ok","t":"text","text":"Correct: B. Jupiter","size":66,"weight":700,"x":540,"y":560,"fill":"#2fbf71","in":"rise 0.1 0.5"},
+{"id":"planet","t":"circle","r":220,"x":540,"y":1000,"fill":"rad #f0c99a #8a5a3a","in":"zoom 0.3 0.8","spin":6},
+{"id":"exp","t":"text","text":"Jupiter is the largest planet. About 1,300 Earths would fit inside it.","size":52,"wrap":880,"x":540,"y":1330,"fill":"#e8ecff","in":"fade 0.8 0.6"}
+]}
+]}
