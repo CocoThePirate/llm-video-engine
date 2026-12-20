@@ -33,7 +33,7 @@ const sensible = {
   at: () => between(-2, 4), loop: () => between(0.1, 3), show: () => [between(0, 2), between(0, 5)], depth: () => between(0, 2), d: () => pick(['circle 80', 'star 5 100 45', 'heart 90', 'M0 0L200 0M0 100L200 100', 'M0 0H200V200H0ZM50 50V150H150V50Z', 'M0 0A50 50 0 1 1 10 10']),
   pts: () => Array.from({ length: 2 + Math.floor(rnd() * 5) }, () => [between(-600, 600), between(-600, 600)]), text: () => pick(['Hi', 'two\nlines', '', ' ', '{n} of {n:2}', 'שלום', 'สวัสดี', '🎉👩‍👩‍👧', 'a "quoted" <b>&', '$a', '$a and $b', '★ Top ✓', 'Wi\u2011Fi ⅓ cup', '日本 10 個', 'a → b 🎉']), size: () => between(0, 400),
   font: () => pick(['sans', 'serif', 'mono', 'display']), weight: () => between(100, 900), italic: () => true, wrap: () => between(1, 900), split: () => pick(['char', 'word']), stagger: () => between(0, 0.5), anchor: () => pick(['l', 'c', 'r']), ls: () => between(-20, 40),
-  r: () => between(-5, 900), w: () => between(-5, 3000), h: () => between(-5, 2000), cr: () => between(0, 400), base: () => between(0, 900), n: () => between(-1e6, 1e6), mblur: () => between(0, 1),
+  r: () => between(-5, 900), w: () => between(-5, 3000), h: () => between(-5, 2000), cr: () => between(0, 400), base: () => between(0, 900), left: () => between(-200, 1200), n: () => between(-1e6, 1e6), mblur: () => between(0, 1),
 };
 const objects = (o, out = []) => { if (o && typeof o === 'object') { out.push(o); for (const v of Object.values(o)) objects(v, out); } return out; };
 const elements = (o, out = []) => { for (const x of objects(o)) if (typeof x.t === 'string') out.push(x); return out; };

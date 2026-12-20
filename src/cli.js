@@ -9,7 +9,8 @@ const USAGE = `Usage:
 Use - as the file name to read the scene from standard input.`;
 
 try {
-  const { values: v, positionals: [command, file] } = parseArgs({ allowPositionals: true, options: { output: { type: 'string', short: 'o' }, mode: { type: 'string' }, crf: { type: 'string' }, times: { type: 'string' } } });
+  const { values: v, positionals: [command, file] } = parseArgs({ allowPositionals: true, options: { output: { type: 'string', short: 'o' }, mode: { type: 'string' }, crf: { type: 'string' }, times: { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
+  if (v.help) { console.log(USAGE); process.exit(0); }
   if (!['render', 'preview'].includes(command) || !file) { console.error(USAGE); process.exit(2); }
   const scene = JSON.parse(readFileSync(file === '-' ? 0 : file, 'utf8').replace(/^\uFEFF/, ''));
   const result = command === 'render'

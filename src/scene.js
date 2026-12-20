@@ -11,7 +11,7 @@ export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew',
 export const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
-  rect: ['w', 'h', 'cr', 'base'],
+  rect: ['w', 'h', 'cr', 'base', 'left'],
   path: ['d'],
   line: ['pts', 'closed'],
   text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic', 'wrap', 'split', 'stagger', 'n'],
@@ -21,7 +21,7 @@ export const TYPES = {
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
 const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'fall', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
-const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base']);
+const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left']);
 const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120, shapes: 5000 };
 
@@ -413,6 +413,7 @@ function propsAt(node, t, lead = 0) {
     if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * run) / period + phase * 2 * Math.PI);
   }
   if (p.base !== undefined) p.y = p.base - (p.py + (p.h / 2 - p.py) * Math.abs(p.s * p.sy));
+  if (p.left !== undefined) p.x = p.left - (p.px - (p.w / 2 + p.px) * Math.abs(p.s * p.sx));
   if (p.spin) p.rot += p.spin * run;
   if (p.along) {
     const q = pointAt(p.along, p.p ?? 0);

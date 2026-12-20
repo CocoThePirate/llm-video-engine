@@ -17,9 +17,9 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 |---|---|
 | circle | `r` |
 | ellipse | `w h` |
-| rect | `w h`, `cr` corner radius, `base` y of the bottom edge instead of `y` (chart bars) |
+| rect | `w h`, `cr` corner radius, `base` y of the bottom edge instead of `y` (chart bars), `left` x of the left edge instead of `x` (horizontal bars; `grow` then goes to the right) |
 | line | `pts` [[x,y],...], `closed`; coloured by `stroke` |
-| path | `d`: SVG path data or a shorthand: `circle 80`, `ellipse 90 50`, `rect 200 100`, `ngon 6 80`, `star 5 100 45`, `heart 90`. Keying `d` morphs between any two shapes. With only a `stroke` it is hollow |
+| path | `d`: SVG path data or a shorthand: `circle 80`, `ellipse 90 50`, `rect 200 100`, `ngon 6 80`, `star 5 100 45`, `heart 90`. Circles start at the top and run clockwise, so a progress ring needs only `trim`. Keying `d` morphs between any two shapes. With only a `stroke` it is hollow |
 | text | `text` (`\n` for lines), `size`, `weight`, `font` sans/serif/mono/display, `anchor` l/c/r, `ls`, `italic`, `wrap` max width in px, `split` char/word with `stagger` seconds. Emoji are drawn in one colour |
 | group | `el` children, positioned relative to the group. `fill` and `stroke` on a group or `use` colour the children that set neither, and can be keyed; `sw` and `dash` pass down too |
 | use | `ref` a name in `defs`; `"defs":{"tree":[elements]}` |

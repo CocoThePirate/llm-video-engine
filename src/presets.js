@@ -14,8 +14,13 @@ const FX = {
   zoom: (p, u) => { p.s *= 1 + 1.5 * (1 - out3(u)); p.o *= u; },
   spin: (p, u, dir) => { p.rot -= dir * 180 * (1 - out3(u)); p.s *= out3(u); },
   blur: (p, u) => { p.blur += 24 * (1 - u); p.o *= u; },
-  // Stretch up from the base: what a bar in a chart needs.
+  // Stretch up from the base: what a bar in a chart needs. A bar placed by its left edge stretches to the right.
   grow: (p, u) => {
+    if (p.left !== undefined && p.base === undefined) {
+      const e = out3(u), back = (p.w / 2 + p.px) * p.s * p.sx * (1 - e), a = (p.rot * Math.PI) / 180;
+      p.x -= Math.cos(a) * back; p.y -= Math.sin(a) * back; p.sx *= e;
+      return;
+    }
     const e = out3(u), down = p.h ? (p.h / 2 - p.py) * p.s * p.sy * (1 - e) : 0, a = (p.rot * Math.PI) / 180;
     p.x -= Math.sin(a) * down; p.y += Math.cos(a) * down; p.sy *= e;
   },
