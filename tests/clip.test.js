@@ -27,6 +27,9 @@ test('clip: only what is inside the shape is drawn', () => {
 test('clip: large and turned layers outside the picture do not crash the renderer', () => {
   // A crash there ends the whole process, so it is tried in another one.
   const scenes = [
+    {"dur":1,"size":[2000,100],"el":[{"t":"path","d":"star 5 120","y":364.2,"clip":"circle 206.7","glow":"38.8 #0ff","blur":20.5,"s":1.5}]},
+    {"dur":2,"size":[64,64],"el":[{"t":"group","el":[{"t":"group","el":[{"t":"circle","r":130.5,"shadow":"-3.4 7.4 15 #0005","k":{"2":{"x":-1566.7,"y":1420.4,"s":2.2,"clip":"circle 339.7"}}}],"x":2175.9,"s":2.5,"rep":{"n":6,"x":131.5,"y":103.9},"rot":101.4,"skew":49.6}],"rot":173.1}]},
+    {"size":[64,64],"scenes":[{"dur":1.2,"el":[{"t":"group","el":[{"t":"rect","w":320.9,"h":856.4,"x":-439.5,"y":248.9,"clip":"rect 720.6 517 14.4","glow":"33.6 #0ff","s":5.6,"rot":-69.7}],"y":-73.3,"s":1.1,"rep":{"n":6,"y":391.5,"rot":-14.1}}]}]},
     { dur: 1, size: [300, 1920], el: [{ t: 'group', x: 490.7, y: 1511.9, glow: '24.3 #0ff', el: [{ t: 'group', x: 655, s: 0.5, rot: 174.6, el: [{ t: 'group', x: 1886, clip: 'heart 150', s: 1.7, rot: -24.9, el: [{ t: 'rect', w: 285.2, h: 625.7, clip: 'circle 218.4', s: 4.7 }] }] }] }] },
     { dur: 1, size: [300, 1920], el: [{ t: 'group', x: 185.6, y: 1767.6, clip: 'heart 150', o: 0.5, el: [{ t: 'group', y: -766, s: 4.8, rot: -21.8, el: [{ t: 'group', clip: 'heart 150', el: [{ t: 'rect', w: 881.6, h: 246.5 }] }] }] }] },
     { dur: 1, size: [300, 1920], el: [{ t: 'group', clip: 'circle 213.2', glow: '31 #0ff', el: [{ t: 'group', y: 955.9, s: 2.4, el: [{ t: 'path', d: 'star 5 120', y: 699.8, clip: 'circle 333.7', s: 5.5 }, { t: 'group', s: 3.7, el: [{ t: 'path', d: 'star 5 120' }] }] }] }] },

@@ -6,7 +6,7 @@ import { compileScene } from './scene.js';
 import { exportMeasures, fontsFor, importMeasures, outlineText } from './fonts.js';
 import { lightGlows } from './glow.js';
 
-const draw = (source) => { const svg = lightGlows(outlineText(source)); return new Resvg(svg, { font: fontsFor(svg) }).render(); };
+export const draw = (source) => { const svg = lightGlows(outlineText(source)); return new Resvg(svg, { font: fontsFor(svg) }).render(); };
 export const renderPng = (svg) => draw(svg).asPng();
 
 const BLUR_SAMPLES = 8, SHIFT = Math.log2(BLUR_SAMPLES), PAIR = 0xff00ff, HALF = (BLUR_SAMPLES / 2) * 0x10001;
