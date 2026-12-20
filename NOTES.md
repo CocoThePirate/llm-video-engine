@@ -136,5 +136,5 @@ As of iteration 71. None of these stops a normal video from rendering.
 **Not tested or measured**
 - The Claude Desktop app, macOS and Linux.
 - The audio, by ear.
-- The benchmarks since iteration 69.
+- Benchmark times on a quiet machine since iteration 69. With other programs running, iterations 69 and 71 were timed in turns and took about equally long, roughly 40% longer than the recorded times, so those runs are not in `BENCHMARKS.md`.
 - The pictures of the last small-model trial (heart, recipe, bar race, night train). All four rendered without errors.
