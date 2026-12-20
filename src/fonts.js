@@ -31,6 +31,8 @@ const EXTRA = [
   [/[\u0370-\u08ff\u10a0-\u10ff\ufb13-\ufefc]/, ['segoeui.ttf', 'segoeuib.ttf']],
   [/[\u0e00-\u0eff\u1780-\u17ff]/, ['LeelawUI.ttf', 'LeelaUIb.ttf']],
   [/[\u1e00-\u1eff\u20a0-\u20ab\u20ad-\u20cf]/, ['segoeui.ttf', 'segoeuib.ttf']],
+  // Georgia and Arial Black lack odd hyphens, fractions and more. Last, so it only fills gaps.
+  [/[^\u0000-\u017f\u2013\u2014\u2018-\u201e\u2022\u2026\u20ac\u2122]/, ['segoeui.ttf']],
 ];
 const choices = new Map();
 

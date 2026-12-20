@@ -67,6 +67,9 @@ function fromOklab([L, a, b]) {
 
 const hex = (v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0');
 
+/** [r, g, b, a] as hex. The renderer knows less colour syntax than parseColor, so hex is all it is given. */
+export const toHex = (v) => `#${v.slice(0, 3).map(hex).join('')}${v[3] < 0.999 ? hex(v[3]) : ''}`;
+
 /** Mix in OKLab, so blue to yellow does not pass through grey mud. */
 export function mixColor(a, b, t) {
   const p = parseColor(a), q = parseColor(b);

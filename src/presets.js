@@ -3,13 +3,14 @@ import { EASES } from './tween.js';
 
 const { back, out3, io } = EASES;
 // u runs 0 (hidden) to 1 (settled). dir is 1 entering and -1 leaving, so "rise" keeps travelling upwards on exit.
+// "left" and "right" name a side instead: in from it, out to it.
 const FX = {
   fade: (p, u) => { p.o *= u; },
   pop: (p, u) => { p.s *= Math.max(0, back(u)); p.o *= Math.min(1, u * 4); },
   rise: (p, u, dir) => { p.y += dir * 60 * (1 - out3(u)); p.o *= u; },
   drop: (p, u, dir) => { p.y -= dir * 60 * (1 - out3(u)); p.o *= u; },
-  left: (p, u, dir) => { p.x -= dir * 120 * (1 - out3(u)); p.o *= u; },
-  right: (p, u, dir) => { p.x += dir * 120 * (1 - out3(u)); p.o *= u; },
+  left: (p, u) => { p.x -= 120 * (1 - out3(u)); p.o *= u; },
+  right: (p, u) => { p.x += 120 * (1 - out3(u)); p.o *= u; },
   zoom: (p, u) => { p.s *= 1 + 1.5 * (1 - out3(u)); p.o *= u; },
   spin: (p, u, dir) => { p.rot -= dir * 180 * (1 - out3(u)); p.s *= out3(u); },
   blur: (p, u) => { p.blur += 24 * (1 - u); p.o *= u; },

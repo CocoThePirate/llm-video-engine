@@ -1,5 +1,5 @@
 // Scene compiler: validates the compact JSON spec and turns any time t into an SVG string.
-import { makeTrack, paintParts, parseColor, EASES } from './tween.js';
+import { makeTrack, paintParts, parseColor, toHex, EASES } from './tween.js';
 import { NAMED } from './colors.js';
 import { parsePath, pathLength, pointAt, toD } from './path.js';
 import { esc, fontAttrs, FONTS, joinedScript, layoutPieces, textWidth, wrapText } from './fonts.js';
@@ -59,7 +59,7 @@ function nearest(word, options) {
 
 const isColor = (c) => parseColor(c) !== null;
 // The renderer draws names it does not know as black, so it only ever sees hex.
-const ink = (c) => { const name = String(c).trim().toLowerCase(); return esc(name !== 'none' && Object.hasOwn(NAMED, name) ? NAMED[name] : c); };
+const ink = (c) => { const v = String(c).trim(), rgba = parseColor(v); return /^#/.test(v) || !rgba ? esc(v) : toHex(rgba); };
 const numbers = (v, min) => Array.isArray(v) && v.length >= min && v.every(Number.isFinite);
 
 /** Why a value will not work for a property, or undefined when it is fine. */
@@ -126,7 +126,7 @@ function buildTracks(base, k, where, problems, allowed) {
 function compileElement(spec, where, ctx) {
   const { problems } = ctx;
   if (!spec || typeof spec !== 'object') { problems.push(`${where} must be an object`); return null; }
-  const type = spec.t, before = problems.length;
+  const type = spec.t;
   if (!Object.hasOwn(TYPES, type ?? '')) { problems.push(`${where}: unknown type t:"${type}"; use ${Object.keys(TYPES).join(', ')}`); return null; }
   const name = spec.id ? `${where}(${spec.id})` : where;
   const allowed = new Set([...COMMON, ...TYPES[type]]);
@@ -147,18 +147,13 @@ function compileElement(spec, where, ctx) {
   const node = { type, spec, tracks, osc: checkOsc(spec.osc, name, problems), where, weight: 1 };
   if (spec.in !== undefined) node.enter = parsePreset(spec.in, `${name}.in`, problems);
   if (spec.out !== undefined) node.exit = parsePreset(spec.out, `${name}.out`, problems);
-  if (spec.fall !== undefined) {
-    const fall = parseFall(spec.fall, name, problems);
-    // Shapes land on their underside; groups and paths land on their own origin.
-    if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
-    // Planning reads the element's values, so it has to wait until they are known to be valid.
-    if (fall && problems.length === before) { const p = propsAt(node, 0); node.fall = planFall(fall, p.y + underside(type, p)); }
-  }
   if (spec.split !== undefined && !['char', 'word'].includes(spec.split)) problems.push(`${name}.split must be "char" or "word"`);
   const unit = spec.split ?? (node.enter?.name === 'type' ? 'char' : undefined);
-  if (type === 'text' && unit && !COUNTER.test(spec.text) && !joinedScript(spec.text) && typeof spec.text === 'string' && !tracks.text) {
+  const called = spec.id ? `"${spec.id}"` : where, text = typeof spec.text === 'number' ? String(spec.text) : spec.text;
+  if (unit && (type !== 'text' || COUNTER.test(text) || tracks.text)) ctx.notes.push(`${called} uses ${spec.split ? '"split"' : '"type"'}, which only works on text elements with fixed text; it appears all at once`);
+  if (type === 'text' && unit && typeof text === 'string' && !COUNTER.test(text) && !joinedScript(text) && !tracks.text) {
     node.size0 = tracks.size ? tracks.size(0) : spec.size ?? DEFAULTS.size;
-    node.pieces = layoutPieces(spec.text, { ...DEFAULTS, ...spec, size: node.size0 }, unit);
+    node.pieces = layoutPieces(text, { ...DEFAULTS, ...spec, size: node.size0 }, unit);
     // Typing spreads the characters over the preset's duration; other presets overlap.
     node.stagger = spec.stagger ?? (node.enter?.name === 'type' ? node.enter.length / Math.max(1, node.pieces.length) : unit === 'char' ? 0.03 : 0.1);
   }
@@ -177,6 +172,26 @@ function compileElement(spec, where, ctx) {
     else node.children = ctx.resolveDef(spec.ref, name);
   }
   if (node.children) node.weight = weigh(node.children);
+  const uses = (p) => spec[p] !== undefined || !!tracks[p] || node.osc.some(([o]) => o === p);
+  // Reading an element's size needs valid values throughout, and a sane number of shapes.
+  const ready = !problems.length && node.weight <= LIMITS.shapes;
+  if (spec.fall !== undefined) {
+    const fall = parseFall(spec.fall, name, problems);
+    if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
+    if (fall && ready && !problems.length) { const p = propsAt(node, 0); node.fall = planFall(fall, p.y + bottomOf(node, p)); }
+  }
+  // A group placed by its children alone has its origin in the frame's corner. Scaling or turning it on
+  // entry about that corner would make it fly across the screen, so it uses its children's middle.
+  const turning = [node.enter, node.exit].map((q) => q?.name).filter((q) => ['pop', 'zoom', 'spin', 'grow'].includes(q));
+  if (node.children && turning.length && ready && !['x', 'y', 'px', 'py', 's', 'sx', 'sy', 'rot', 'skew', 'spin', 'along', 'base', 'fall'].some(uses)) {
+    const b = bounds(node, propsAt(node, 0), [1, 0, 0, 1, 0, 0]);
+    if (b) node.middle = [(b[0] + b[2]) / 2, turning.includes('grow') ? b[3] : (b[1] + b[3]) / 2];
+  }
+  if (spec.along !== undefined && ready) {
+    if (!uses('p')) ctx.notes.push(`${called} has "along" but no "p", so it stays at the start of the path; key p from 0 to 1`);
+    const from = pointAt(String(spec.along), 0);
+    if ((spec.x || spec.y) && Math.hypot(from.x - (spec.x ?? 0), from.y - (spec.y ?? 0)) < 3) ctx.notes.push(`${called}: "along" is added to x and y, so this path starts at twice its position; leave out x and y, or start the path at 0 0`);
+  }
   if (spec.loop > 0) {
     const late = Math.max(0, node.enter?.start ?? 0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite));
     if (late > spec.loop) ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} loops every ${spec.loop}s, so its keys after that never play; use at for the start time and count key times from there`);
@@ -329,7 +344,7 @@ function cameraAt(scene, t) {
   const c = propsAt(scene.cam, t);
   if (scene.target) {
     let m = [1, 0, 0, 1, 0, 0], lt = t, lead = 0;
-    for (const n of scene.target) { lt = localTime(n.spec, lt, lead); const p = propsAt(n, lt, lead); lead = leadFor(n, lead); m = mul(m, place(p.x + p.px, p.y + p.py, p.rot, p.skew, p.s * p.sx, p.s * p.sy, p.px, p.py)); }
+    for (const n of scene.target) { lt = localTime(n.spec, lt, lead); const p = propsAt(n, lt, lead); lead = leadFor(n, lead); m = mul(m, matrixOf(p)); }
     // Distant layers move less than the camera, so it has to travel further to centre them.
     const depth = Math.max(0.05, scene.target[0].spec.depth ?? 1), { W, H } = scene;
     c.x += (W / 2 + (m[4] - W / 2) / depth - c.x) * c.f; c.y += (H / 2 + (m[5] - H / 2) / depth - c.y) * c.f;
@@ -337,12 +352,31 @@ function cameraAt(scene, t) {
   return c;
 }
 
-/** Distance from an element's origin down to its underside, at its current size, scale and pivot. */
-function underside(type, p) {
-  const half = type === 'circle' ? p.r ?? 0 : type === 'rect' || type === 'ellipse' ? (p.h ?? 0) / 2
-    : type === 'text' ? ((wrapText(p.text, p).length - 1) * 1.15 / 2 + 0.35) * p.size : 0;
-  return p.py + (half - p.py) * Math.abs(p.s * p.sy);
+/** Where p puts an element. A bounce squashes a turned element along the screen's axes, outside its own rotation. */
+function matrixOf(p, x = p.x, y = p.y) {
+  const own = place(0, 0, p.rot, p.skew, p.s * p.sx, p.s * p.sy, p.px, p.py);
+  return mul([p.land?.[0] ?? 1, 0, 0, p.land?.[1] ?? 1, x + p.px, y + p.py], own);
 }
+
+const pointsOf = (type, p) => (type === 'line' ? p.pts : (typeof p.d === 'string' ? parsePath(p.d) : p.d.subs).flatMap((s) => [s.start, ...s.segs.flatMap((g) => [[g[0], g[1]], [g[2], g[3]], [g[4], g[5]]])]));
+
+/** The box an element fills under matrix m, without strokes or effects. Children count as they are at their start. */
+function bounds(node, p, m) {
+  const { type } = node;
+  if (node.children) return node.children.reduce((b, c) => { const q = propsAt(c, 0), inner = bounds(c, q, mul(m, matrixOf(q))); return inner ? union(b, inner) : b; }, undefined);
+  if (type === 'circle' || type === 'ellipse') {
+    const rx = type === 'circle' ? p.r : p.w / 2, ry = type === 'circle' ? p.r : p.h / 2, x = Math.hypot(m[0] * rx, m[2] * ry), y = Math.hypot(m[1] * rx, m[3] * ry);
+    return [m[4] - x, m[5] - y, m[4] + x, m[5] + y];
+  }
+  if (type === 'rect') return mapBox([-p.w / 2, -p.h / 2, p.w / 2, p.h / 2], m);
+  if (type === 'text') {
+    const lines = wrapText(p.text, p), w = Math.max(...lines.map((l) => textWidth(l, p))), x = { l: 0, r: -w }[p.anchor] ?? -w / 2, half = (((lines.length - 1) * 1.15) / 2 + 0.35) * p.size;
+    return mapBox([x, -half, x + w, half], m);
+  }
+  return pointsOf(type, p).reduce((b, [x, y]) => union(b, mapBox([x, y, x, y], m)), undefined);
+}
+/** How far an element reaches below its own y. */
+const bottomOf = (node, p) => bounds(node, p, matrixOf(p, 0, 0))?.[3] ?? 0;
 
 /** `lead` is how much of the time before 0 came from rep's stagger; anything earlier is before the element's start. */
 function propsAt(node, t, lead = 0) {
@@ -355,7 +389,7 @@ function propsAt(node, t, lead = 0) {
     const gate = Math.min(1, Math.max(0, (run - from) / 0.25), Math.max(0, (to - run) / 0.25));
     if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * run) / period + phase * 2 * Math.PI);
   }
-  if (p.base !== undefined) p.y = p.base - underside('rect', p);
+  if (p.base !== undefined) p.y = p.base - (p.py + (p.h / 2 - p.py) * Math.abs(p.s * p.sy));
   if (p.spin) p.rot += p.spin * run;
   if (p.along) {
     const q = pointAt(p.along, p.p ?? 0);
@@ -365,8 +399,8 @@ function propsAt(node, t, lead = 0) {
   if (node.type === 'text') p.text = formatText(p);
   if (node.fall) {
     const f = node.fall(t);
-    p.sx *= f.sx; p.sy *= f.sy;
-    p.y = f.bottom - underside(node.type, p);
+    if (p.rot || p.skew) p.land = [f.sx, f.sy]; else { p.sx *= f.sx; p.sy *= f.sy; }
+    p.y = f.bottom - bottomOf(node, p);
   }
   return p;
 }
@@ -388,7 +422,7 @@ class Defs {
 /** With a box, gradients use real coordinates: relative ones vanish on a flat horizontal line. */
 function paint(value, defs, box) {
   const parts = paintParts(value);
-  if (parts.length === 1) return ink(value);
+  if (parts.length === 1) return /^\s*none\s*$/i.test(value) ? 'none' : ink(value);
   const kind = parts.shift();
   const cx = box && (box[0] + box[2]) / 2, cy = box && (box[1] + box[3]) / 2, w = box ? box[2] - box[0] : 1, h = box ? box[3] - box[1] : 1;
   const units = box ? ' gradientUnits="userSpaceOnUse"' : '';
@@ -399,7 +433,14 @@ function paint(value, defs, box) {
     head = `<linearGradient id="ID"${units} x1="${num(mx - dx * w)}" y1="${num(my - dy * h)}" x2="${num(mx + dx * w)}" y2="${num(my + dy * h)}">`;
     tail = '</linearGradient>';
   }
-  return defs.add(head + parts.map((c, i) => `<stop offset="${num(i / Math.max(1, parts.length - 1))}" stop-color="${ink(c)}"/>`).join('') + tail);
+  // "none" in a gradient fades the colour beside it out; taken literally it would be see-through black, a dark rim.
+  const rgba = parts.map(parseColor), clear = (c) => c && !c[3] && !c[0] && !c[1] && !c[2];
+  const stops = parts.flatMap((c, i) => {
+    if (!clear(rgba[i])) return [[i, ink(c)]];
+    const beside = [rgba.slice(0, i).reverse(), rgba.slice(i + 1)].map((side) => side.find((q) => q && !clear(q))).filter(Boolean);
+    return beside.length ? beside.map((q) => [i, toHex([...q.slice(0, 3), 0])]) : [[i, '#0000']];
+  });
+  return defs.add(head + stops.map(([i, c]) => `<stop offset="${num(i / Math.max(1, parts.length - 1))}" stop-color="${c}"/>`).join('') + tail);
 }
 
 /** How far an element's effects reach beyond its own outline. */
@@ -487,9 +528,8 @@ function outline(type, p) {
     const x = { l: 0, r: -w }[p.anchor] ?? -w / 2;
     return grow([x, -h / 2, x + w, h / 2], p.size * 0.35 + sw);
   }
-  const pts = type === 'line' ? p.pts : (typeof p.d === 'string' ? parsePath(p.d) : p.d.subs).flatMap((s) => [s.start, ...s.segs.flatMap((g) => [[g[0], g[1]], [g[2], g[3]], [g[4], g[5]]])]);
   let b;
-  for (const [x, y] of pts) b = union(b, [x, y, x, y]);
+  for (const [x, y] of pointsOf(type, p)) b = union(b, [x, y, x, y]);
   return grow(b, sw);
 }
 
@@ -513,8 +553,8 @@ function trimDash(subs, key, trim, dash) {
   return ` stroke-dasharray="${out.map(num).join(' ')}"`;
 }
 
-function style(p, defs, stroked, box) {
-  let s = ` fill="${p.fill === undefined ? (stroked ? 'none' : '#fff') : paint(p.fill, defs)}"`;
+function style(p, defs, stroked, box, fillBox) {
+  let s = ` fill="${p.fill === undefined ? (stroked ? 'none' : '#fff') : paint(p.fill, defs, fillBox)}"`;
   if (p.stroke !== undefined || stroked) s += ` stroke="${paint(p.stroke ?? '#fff', defs, box)}" stroke-width="${num(p.sw)}" stroke-linecap="round" stroke-linejoin="round"`;
   if (p.dash && p.trim >= 1) s += ` stroke-dasharray="${esc(p.dash)}"`;
   return s;
@@ -577,7 +617,10 @@ function shape(type, p, defs) {
 
 /** Text split into characters or words, each entering and leaving on its own beat. */
 function renderPieces(node, p, t, defs, m, canvas, pad) {
-  const grow1 = p.size / node.size0, attrs = `${fontAttrs(p)} font-size="${num(p.size)}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}${style(p, defs)}`;
+  const grow1 = p.size / node.size0, font = `${fontAttrs(p)} font-size="${num(p.size)}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}`, rows = new Map();
+  // A gradient spans its whole line, as it does on text that is not split, instead of starting again on every letter.
+  for (const { x, y, w } of node.pieces) { const r = rows.get(y); rows.set(y, r ? [Math.min(r[0], x), Math.max(r[1], x + w)] : [x, x + w]); }
+  for (const [y, [from, to]] of rows) { const box = [from * grow1, y * grow1 - p.size * 1.07, to * grow1, y * grow1 + p.size * 0.26]; rows.set(y, font + style(p, defs, false, box, box)); }
   return node.pieces.map((piece, i) => {
     const q = { x: 0, y: 0, s: 1, sy: 1, rot: 0, o: 1, blur: 0, trim: 1 };
     if (!applyPresets(q, node.enter, node.exit, t, i * node.stagger) || q.o <= 0.001 || q.s < 1e-4) return '';
@@ -587,7 +630,7 @@ function renderPieces(node, p, t, defs, m, canvas, pad) {
     const full = mul(m, place(cx + q.x, cy + q.y, q.rot, 0, q.s, q.s * q.sy, cx, cy));
     if (!onScreen(box, full, canvas, pad)) return '';
     const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)} ${num(q.s * q.sy)})translate(${num(-cx)} ${num(-cy)})"`;
-    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q), pad))}${attrs}>${esc(piece.text)}</text>`;
+    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q), pad))}${rows.get(piece.y)}>${esc(piece.text)}</text>`;
   }).join('');
 }
 
@@ -668,15 +711,17 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   if (spec.loop > 0 && spec.at > 0 && t - spec.at + lead < -1e-9) return null; // "rain from 4s" must not hang in the air before that
   const lt = localTime(spec, t, lead);
   const p = propsAt(node, lt, lead);
+  if (node.middle) [p.px, p.py] = node.middle;
   if (!node.pieces && !applyPresets(p, node.enter, node.exit, lt)) return null;
   const sx = p.s * p.sx, sy = p.s * p.sy;
   if (p.o <= 0.001 || Math.abs(sx) < 1e-4 || Math.abs(sy) < 1e-4) return null;
-  const cam = camera?.(p.depth), own = place(p.x + p.px, p.y + p.py, p.rot, p.skew, sx, sy, p.px, p.py);
+  const cam = camera?.(p.depth), own = matrixOf(p);
   const local = cam ? mul(cam.m, own) : own, full = mul(parent, local);
   let inner, box;
   if (node.children) {
     inner = '';
-    const alpha = canvas.alpha, inside = leadFor(node, lead), passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke };
+    const alpha = canvas.alpha, inside = leadFor(node, lead), own = (k) => (spec[k] !== undefined || node.tracks[k] || node.osc.some(([o]) => o === k) ? p[k] : colours[k]);
+    const passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke, sw: own('sw'), dash: own('dash') };
     // A child just outside the frame still matters when this group's glow, blur or shadow reaches in.
     const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
     if (canvas.texts) canvas.alpha *= p.o;
@@ -686,8 +731,10 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
     if (p.fill === undefined && p.stroke === undefined) {
       if (node.type !== 'line') p.fill = colours.fill;
-      p.stroke = colours.stroke;
+      p.stroke = colours.stroke ?? (node.type === 'line' ? colours.fill : undefined);
     }
+    if (colours.sw !== undefined && spec.sw === undefined && !node.tracks.sw) p.sw = colours.sw;
+    p.dash ??= colours.dash;
     // A single straight line has no inside, so a fill can only have meant its colour.
     if (node.type === 'line' && p.stroke === undefined && p.fill !== undefined && p.pts.length === 2) { p.stroke = p.fill; p.fill = undefined; }
     box = outline(node.type, p);
@@ -706,6 +753,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   if (!onScreen(box, full, canvas, pad)) return null;
   if (canvas.seen && onScreen(box, full, canvas)) canvas.seen.add(node);
   let tf = `translate(${num(p.x + p.px)} ${num(p.y + p.py)})`;
+  if (p.land) tf += `scale(${num(p.land[0])} ${num(p.land[1])})`;
   if (p.rot) tf += `rotate(${num(p.rot)})`;
   if (p.skew) tf += `skewX(${num(p.skew)})`;
   if (sx !== 1 || sy !== 1) tf += `scale(${num(sx)} ${num(sy)})`;

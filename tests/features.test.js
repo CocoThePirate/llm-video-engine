@@ -118,8 +118,8 @@ test('gradient strokes show on flat lines', async () => {
 });
 
 test('colours with spaces work in glow and shadow', () => {
-  assert.match(svg({ ...dot, x: 99, y: 99, glow: '8 rgba(1, 2, 3, 0.5)' }, 0), /flood-color="rgba\(1,2,3,0\.5\)"/);
-  assert.match(svg({ ...dot, x: 99, y: 99, shadow: '1 2 3 rgb(9, 8, 7)' }, 0), /flood-color="rgb\(9,8,7\)"/);
+  assert.match(svg({ ...dot, x: 99, y: 99, glow: '8 rgba(1, 2, 3, 0.5)' }, 0), /flood-color="#01020380"/);
+  assert.match(svg({ ...dot, x: 99, y: 99, shadow: '1 2 3 rgb(9, 8, 7)' }, 0), /flood-color="#090807"/);
 });
 
 test('runaway nesting is refused quickly', () => {
