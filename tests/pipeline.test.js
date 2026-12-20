@@ -195,3 +195,16 @@ test('cancelling a call stops its render, leaves nothing running and frees the s
     assert.ok(!existsSync(join(dir, 'cancel.mp4')));
   } finally { await client.close(); }
 });
+
+test('a render longer than the client timeout finishes, because progress keeps it waiting', { timeout: 90_000 }, async () => {
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'src', 'mcp.js')], stderr: 'inherit' }));
+  try {
+    let beats = 0;
+    const started = Date.now(), long = { ...scene, size: [1920, 1080], fps: 60, dur: 40, mblur: 0.5 };
+    const r = await client.callTool({ name: 'create_video', arguments: { scene: long, output: join(dir, 'long.mp4') } }, undefined, { timeout: 4000, resetTimeoutOnProgress: true, onprogress: () => { beats++; } });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.ok(Date.now() - started > 4000, 'the render was too short to test this');
+    assert.ok(beats >= 1);
+  } finally { await client.close(); }
+});

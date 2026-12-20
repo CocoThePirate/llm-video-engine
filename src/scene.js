@@ -160,6 +160,9 @@ function compileElement(spec, where, ctx) {
     // Typing spreads the characters over the preset's duration; other presets overlap.
     node.stagger = spec.stagger ?? (node.enter?.name === 'type' ? node.enter.length / Math.max(1, node.pieces.length) : unit === 'char' ? 0.03 : 0.1);
   }
+  if ([node.enter, node.exit].some((q) => q?.name === 'draw') && type !== 'line' && (['text', 'group', 'use'].includes(type) || (spec.stroke === undefined && !tracks.stroke))) {
+    ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} uses "draw", which only works on lines and on shapes with a stroke`);
+  }
   if (type === 'group') node.children = compileList(spec.el, `${name}.el`, ctx);
   if (type === 'use') {
     if (!Object.hasOwn(ctx.defs, spec.ref ?? '')) problems.push(`${name}: no def named "${spec.ref}"`);
@@ -470,7 +473,20 @@ function style(p, defs, stroked, box) {
   return s;
 }
 
+/** Circles, ellipses and rectangles as path data, starting at the top, so their outline can draw itself. */
+function asPath(type, p) {
+  const w = Math.max(0, type === 'circle' ? p.r * 2 : p.w), h = Math.max(0, type === 'circle' ? p.r * 2 : p.h), x = w / 2, y = h / 2;
+  if (!(w > 0.01 && h > 0.01)) return '';
+  if (type !== 'rect') return `ellipse ${num(w)} ${num(h)}`;
+  const c = Math.max(0, Math.min(p.cr, x, y)), arc = (ax, ay) => (c > 0.01 ? `A${num(c)} ${num(c)} 0 0 1 ${num(ax)} ${num(ay)}` : '');
+  return `M${num(c - x)} ${num(-y)}H${num(x - c)}${arc(x, c - y)}V${num(y - c)}${arc(x - c, y)}H${num(c - x)}${arc(-x, y - c)}V${num(c - y)}${arc(c - x, -y)}Z`;
+}
+
 function shape(type, p, defs) {
+  if (p.trim < 1 && p.stroke !== undefined && ['circle', 'ellipse', 'rect'].includes(type)) {
+    const d = asPath(type, p);
+    return d && shape('path', { ...p, d, fill: p.fill ?? '#fff' }, defs);
+  }
   if (type === 'circle') return `<circle r="${num(Math.max(0, p.r))}"${style(p, defs)}/>`;
   if (type === 'ellipse') return `<ellipse rx="${num(Math.max(0, p.w / 2))}" ry="${num(Math.max(0, p.h / 2))}"${style(p, defs)}/>`;
   if (type === 'rect') {

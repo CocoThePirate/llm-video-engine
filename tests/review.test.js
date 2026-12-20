@@ -96,3 +96,18 @@ test('a blurred shape under a strong zoom looks the same with its filter region 
   for (let i = 0; i < zoomed.length; i += 4) worst = Math.max(worst, Math.abs(zoomed[i] - direct[i]));
   assert.ok(worst <= 3, `differs by ${worst}`);
 });
+
+test('the outline of circles, ellipses and rectangles can draw itself', () => {
+  for (const el of [{ t: 'circle', r: 100 }, { t: 'ellipse', w: 300, h: 160 }, { t: 'rect', w: 300, h: 200 }, { t: 'rect', w: 300, h: 200, cr: 40 }]) {
+    const ring = { ...el, x: 640, y: 360, stroke: '#fff', sw: 6, fill: 'none' }, full = lit(svg(ring, 0));
+    const nearly = lit(svg({ ...ring, trim: 0.999 }, 0)), half = lit(svg({ ...ring, trim: 0.5 }, 0));
+    assert.ok(Math.abs(nearly - full) / full < 0.02, `${JSON.stringify(el)} changes size when it starts drawing`);
+    assert.ok(Math.abs(half / full - 0.5) < 0.04, `${JSON.stringify(el)} drew ${half / full}`);
+  }
+});
+
+test('draw on something it cannot work on is pointed out', () => {
+  const notes = (el) => compileScene({ dur: 2, el: [{ x: 640, y: 360, in: 'draw 0 1', ...el }] }).warnings.join();
+  for (const el of [{ t: 'text', text: 'Hi' }, { t: 'circle', r: 50 }, { t: 'group', el: [{ t: 'circle', r: 9 }] }]) assert.match(notes(el), /draw/, JSON.stringify(el));
+  for (const el of [{ t: 'circle', r: 50, stroke: '#f00' }, { t: 'line', pts: [[0, 0], [90, 0]] }]) assert.equal(notes(el), '', JSON.stringify(el));
+});

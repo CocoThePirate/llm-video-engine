@@ -31,8 +31,14 @@ async function job(op, scene, options, signal) {
 // Renders already use every core, so run them one after another. A cancelled call, which includes
 // one the client gave up waiting for, stops its render and frees the queue.
 let queue = Promise.resolve();
-const tool = (fn) => (args, { signal }) => {
-  const job = queue.then(() => fn(args, signal)).then(reply, (err) => ({ isError: true, ...reply(String(err.message).slice(0, 2000)) }));
+const tool = (fn) => (args, { signal, _meta, sendNotification }) => {
+  // Many clients give up after a minute of silence. Regular progress tells them the render is alive.
+  const progressToken = _meta?.progressToken, started = Date.now();
+  const beat = progressToken !== undefined && setInterval(() => {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    sendNotification({ method: 'notifications/progress', params: { progressToken, progress: seconds, message: `working, ${seconds}s so far` } }).catch(() => {});
+  }, 2000);
+  const job = queue.then(() => fn(args, signal)).finally(() => clearInterval(beat)).then(reply, (err) => ({ isError: true, ...reply(String(err.message).slice(0, 2000)) }));
   queue = job;
   return job;
 };
