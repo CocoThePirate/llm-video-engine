@@ -95,6 +95,12 @@ test('each scene can have its own camera, with depth and follow', async () => {
   assert.deepEqual(make([{ dur: 2, cam: { k: { 6: { s: 2 } } }, el }]).warnings, ['scenes[0].cam has a key at 6s, but its scene ends at 2s, so it never gets there']);
 });
 
+test('a neighbour that ends above the bottom of the frame leaves a strip of sky, which is reported', () => {
+  const notes = (low, high = 260) => compileScene({ size, dur: 2, cam: { k: { 0: { x: 320 }, 2: { x: 900 } } }, el: [{ t: 'rect', id: 'ground', x: 320, base: 360, w: 660, h: 100, fill: '#2a2' }, { t: 'rect', id: 'next', x: 1200, y: (low + high) / 2, w: 1140, h: low - high, fill: '#282' }] }).warnings.join();
+  for (const low of [330, 346, 350]) assert.match(notes(low), /"ground" ends inside/, String(low));
+  for (const [low, high] of [[360, 260], [400, 260], [360, 272]]) assert.equal(notes(low, high), '', `${low} ${high}`);
+});
+
 test('ground that ends where the camera goes is reported', () => {
   const ground = (more) => ({ t: 'rect', id: 'ground', x: 320, base: 360, w: 660, h: 80, fill: '#2a2', ...more }), pan = { k: { 0: { x: 320 }, 2: { x: 600 } } };
   const notes = (el, cam, top) => compileScene({ size, dur: 2, cam, el: [el].flat(), ...top }).warnings;

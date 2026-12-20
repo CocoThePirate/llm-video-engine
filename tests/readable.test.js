@@ -59,6 +59,18 @@ test('a panel that comes and goes, and pages laid over each other, raise no note
   assert.match((await check(20, [text('Title', 360), { t: 'rect', x: 500, y: 360, w: 200, h: 200, fill: '#fff', in: 'pop 1 0.3' }, text('More', 600, { in: 'fade 3' })])).join(), /"Title" is partly covered/);
 });
 
+test('a text seen only between two looks is not called covered, and the good pages of a deck do not use up the time', async () => {
+  const text = (words, y, more) => ({ t: 'text', text: words, x: 640, y, size: 60, weight: 700, ...more }), full = (fill, more) => ({ t: 'rect', x: 640, y: 360, w: 1280, h: 720, fill, ...more });
+  for (const [dur, from, to] of [[60, 31, 45], [10, 1.8, 4.6], [10, 2, 4], [10, 5.4, 8], [10, 5.5, 8.2], [10, 6, 7.5]]) {
+    const scene = (fill) => compileScene({ dur, bg: '#123', el: [text('Paris', 360, { fill }), { t: 'rect', x: 640, y: 360, w: 500, h: 160, fill: '#f80', out: `fade ${from} 0.3` }, full('#222', { in: `fade ${to} 0.3` })] });
+    assert.deepEqual(await hardToRead(scene('#fff')), [], `${from} to ${to} of ${dur}`); assert.match((await hardToRead(scene('#1a2b3c'))).join(), /"Paris" is hard to read/);
+  }
+  // Counted in pictures drawn, not in seconds, so that a busy computer gives the same answer.
+  const later = (i) => (i ? { in: `fade ${i * 4} 0.4` } : {}), n = 12, deck = compileScene({ dur: n * 4, bg: '#123', el: Array.from({ length: n }, (_, i) => [full(i % 2 ? '#1f3c5a' : '#5a1f3c', i ? { in: `fade ${i * 4} 0.4` } : {}), text(`Slide ${i}`, 120, { ...later(i), ...(i === 10 && { fill: '#64294a' }) }), ...[1, 2, 3].map((k) => text(`Line ${k} of ${i}`, 200 + k * 100, { size: 36, ...later(i) }))]).flat() });
+  let drawn = 0; const draw = deck.svgAt; deck.svgAt = (...a) => { drawn++; return draw.apply(deck, a); };
+  const notes = await hardToRead(deck); assert.match(notes.join(), /"Slide 10" is hard to read/); assert.ok(drawn < 75, `${drawn} pictures`);
+});
+
 test('a text is judged by the time it can be seen: before the next page, or after it is revealed', async () => {
   const text = (words, y, more) => ({ t: 'text', text: words, x: 640, y, size: 60, weight: 700, ...more }), check = (dur, el, bg = '#123') => hardToRead(compileScene({ dur, bg, el })), card = (more) => ({ t: 'rect', x: 640, y: 360, w: 500, h: 160, fill: '#f80', ...more });
   for (const x of [1, 3, 5.3, 6, 8, 9]) assert.deepEqual(await check(10, [text('What is the capital?', 150), text('Paris', 360), card({ out: `fade ${x} 0.4` })]), [], `revealed at ${x}`);

@@ -277,6 +277,15 @@ function repeatWithValues(s, where, ctx) {
 
 const REP = ['n', 'x', 'y', 'cols', 'rot', 's', 'at', 'jit'];
 /** Wrap copies in groups that shift, turn, scale and delay each one. */
+const toss = (fly, side, slow) => ({ toss: [side, slow], flight: planFly(fly, side, slow) });
+const scatters = (node) => (node.fly ? node.fly.spread !== 0 : Boolean(node.children?.some(scatters)));
+/** The same element with everything in it that is thrown at random thrown in another way. */
+function throwAgain(node, i) {
+  if (!scatters(node)) return node;
+  if (!node.fly) return { ...node, children: node.children.map((c) => throwAgain(c, i)) };
+  const [side, slow] = node.toss ?? [0.5, 0];
+  return { ...node, ...toss(node.fly, (side + i * 0.5698402910) % 1, (slow + i * 0.7548776662) % 1) };
+}
 function repeat(nodes, rep, where, ctx) {
   const { n, x = 0, y = 0, cols, rot = 0, s = 1, at = 0, jit = [] } = rep || {};
   const bad = Object.keys(rep || {}).find((k) => !REP.includes(k));
@@ -289,16 +298,18 @@ function repeat(nodes, rep, where, ctx) {
   // its own, or confetti written as one element per colour would fall in identical clumps.
   const own = jit.some(Boolean) || nodes.some((node) => node.fly) ? (ctx.scatters = (ctx.scatters ?? -1) + 1) : 0;
   const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + (salt + own * 4) * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
+  const bursts = nodes.map(scatters);
   return Array.from({ length: n }, (_, i) => {
     let node = nodes[i % nodes.length];
+    if (i && bursts[i % nodes.length] && !node.fly) node = throwAgain(node, i); // three fireworks are not three times the same one
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
     let dy = row * y + (jit[1] || 0) * rand(i, 2);
     // Directions are spread evenly but in no order, or copies that start one after another would sweep from side to side.
-    if (node.fly) node = { ...node, thrown: true, flight: planFly(node.fly, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2) };
+    if (node.fly) node = { ...node, thrown: true, ...toss(node.fly, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2) };
     // Falling copies start at different heights but share one floor.
     if (node.fallFrom && dy && !rot && s === 1) { node = { ...node, fall: node.fallFrom(dy) }; dy = 0; }
     return {
-      type: 'group', rep: true, tracks: {}, osc: [], children: [node], where: node.where, weight: node.weight,
+      type: 'group', rep: true, tracks: {}, osc: [], children: [node], where: node.where, weight: node.weight, loose: Boolean(node.thrown || jit[0] || jit[1]),
       spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i + (jit[2] || 0) * (rand(i, 3) + 1) / 2, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: dy },
     };
   });
@@ -495,6 +506,7 @@ const bottomOf = (node, p, body) => (bounds(node, p, matrixOf(p, 0, 0), body) ??
  */
 const bodyOf = (before, after) => ({ before, after, parts: new Map() });
 function partOf(body, node, i) {
+  if (node.flight) return undefined; // sparks fly off, so nothing comes to rest on them
   if (!body.parts.has(i)) {
     const seen = (times) => times.filter((t) => showsAt(node, t)).length, local = (times) => times.map((t) => localTime(node.spec, t));
     const belongs = seen(body.before) > 0 && seen(body.after) >= (node.spec.loop > 0 ? 1 : body.after.length / 3);
@@ -504,6 +516,7 @@ function partOf(body, node, i) {
 }
 function showsAt(node, t) {
   const { show } = node.spec, lt = localTime(node.spec, t);
+  if (node.thrown && lt < 0) return false;
   return !(show && (t < show[0] || t >= (show[1] ?? Infinity))) && !(node.enter && lt <= node.enter.start) && !(node.exit && lt >= node.exit.start + node.exit.length) && propsAt(node, lt).o > 0.001;
 }
 
@@ -930,7 +943,9 @@ function shortBackdrops(scene) {
           // Hills are lower at their end than in the middle: what follows need only be as high as they are there.
           const edge = side ? (dir > 0 ? b[2] - (b[2] - b[0]) * 0.02 : b[0] + (b[2] - b[0]) * 0.02) : dir > 0 ? b[3] - (b[3] - b[1]) * 0.02 : b[1] + (b[3] - b[1]) * 0.02;
           const lines = Array.from({ length: 12 }, (_, k) => (k + 0.5) / 12), own = lines.filter((v) => { const [x, y] = point(0, v); return side ? has(edge, y) : has(x, edge); }), across = own.length ? own : lines;
-          const free = Array.from({ length: 24 }, (_, k) => k).filter((k) => across.filter((v) => { const [x, y] = point((k + 0.5) / 24, v); return !near.some((f) => f.has(x, y)); }).length > across.length * 0.2);
+          // A little less height is fine where hills go on, but not along the frame's edge, where a strip of sky would show.
+          const rim = side ? [top && y0 <= 1 && lines[0], bottom && y1 >= H - 1 && lines.at(-1)] : [], bare = (k, v) => { const [x, y] = point((k + 0.5) / 24, v); return !near.some((f) => f.has(x, y)); };
+          const free = Array.from({ length: 24 }, (_, k) => k).filter((k) => { const gone = across.filter((v) => bare(k, v)); return gone.length > across.length * 0.2 || gone.some((v) => rim.includes(v)); });
           if (!free.length) continue;
           open.push(way);
           // The width that reaches the far end of what is open, also when the camera has left the element behind.
@@ -969,6 +984,7 @@ function audit(scene) {
     for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) {
       const p = texts[a], q = texts[b];
       if (p.part !== q.part && p.part && q.part) continue; // one scene replacing another
+      if (p.loose && q.loose && p.loose !== q.loose && p.loose.where === q.loose.where) continue; // symbols scattered at random are not read
       if (p.text === q.text) continue; // stacking the same words is a deliberate effect
       const w = Math.min(p.box[2], q.box[2]) - Math.max(p.box[0], q.box[0]), h = Math.min(p.box[3], q.box[3]) - Math.max(p.box[1], q.box[1]);
       // Measured against one line, because lines that run into each other cannot be read however many there are.
@@ -1005,7 +1021,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   const { spec } = node;
   if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return null;
   if (spec.loop > 0 && spec.at > 0 && t - spec.at + lead < -1e-9) return null; // "rain from 4s" must not hang in the air before that
-  if (node.thrown && !(spec.loop > 0) && t < (spec.at ?? 0) - 1e-9) return null; // nor a pile of sparks before the bang
+  if (node.thrown && t - (spec.at ?? 0) + (spec.loop > 0 ? lead : 0) < -1e-9) return null; // nor a pile of sparks before the bang, or before their group starts
   const lt = localTime(spec, t, lead);
   const p = propsAt(node, lt, lead);
   if (node.middle) [p.px, p.py] = node.middle;
@@ -1022,10 +1038,10 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
     const passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke, sw: own('sw'), dash: own('dash'), cap: own('cap') };
     // A child just outside the frame still matters when this group's glow, blur or shadow reaches in.
     const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
-    const { part } = canvas, moved = node.camera && cameraFor(node.camera, lt);
-    if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; }
+    const { part, loose } = canvas, moved = node.camera && cameraFor(node.camera, lt);
+    if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; if (node.loose) canvas.loose = node; }
     for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach); if (r) { inner += r.svg; box = union(box, r.box); } }
-    canvas.alpha = alpha; canvas.part = part;
+    canvas.alpha = alpha; canvas.part = part; canvas.loose = loose;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
     if (p.fill === undefined && p.stroke === undefined) {
@@ -1043,7 +1059,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
       const showing = !node.pieces || applyPresets(q, node.enter, node.exit, lt, (node.pieces.length / 2) * node.stagger);
       const lines = wrapText(p.text, p).length, trimmed = [box[0] + p.size * 0.35, box[1] + p.size * (0.35 + 0.2), box[2] - p.size * 0.35, box[3] - p.size * (0.35 + 0.2)];
       const r = { ...DEFAULTS }, whole = !node.pieces || [0, node.pieces.length - 1].every((i) => applyPresets(r, node.enter, node.exit, lt, i * node.stagger));
-      if (lines && showing) canvas.texts.push({ node, lines, whole: whole && r.o > 0.95, part: canvas.part, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
+      if (lines && showing) canvas.texts.push({ node, lines, whole: whole && r.o > 0.95, part: canvas.part, loose: canvas.loose, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
     }
     if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
     if (!onScreen(grow(box, effectReach(p)), full, canvas, pad)) return null;

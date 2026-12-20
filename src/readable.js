@@ -114,10 +114,12 @@ export async function hardToRead(scene, budget = 4000) {
   // A text that looked bad is judged by moments of its own, spread over the time it is there.
   const notes = new Set();
   let unseen = 12; // texts not met at all so far that are looked for
-  for (const [key, { x, at }] of found) {
+  // Those only seen badly come first, then those not seen yet, then the mixed ones: a long deck must not use up the time on its good pages.
+  const rank = ({ at }) => { const met = new Set(at.values()); return (met.has('clear') ? 2 : 0) + (met.has('lost') || met.has('covered') ? 0 : 1); };
+  for (const [key, { x, at }] of [...found].sort((a, b) => rank(a[1]) - rank(b[1]))) {
     if (notes.size === 4) break;
     const met = new Set(at.values()), out = met.has('gone') || met.has('away');
-    if (!met.has('gone') && !met.has('covered') && !met.has('lost') && (met.has('clear') || unseen-- <= 0)) continue;
+    if (!met.has('covered') && !met.has('lost') && (met.has('clear') || (!met.has('gone') && unseen-- <= 0))) continue;
     let span = lists.get(key);
     const last = span.length - 1, gone = (i) => ['gone', 'away'].includes(at.get(span[i])), index = (q) => Math.floor(q * span.length), lookAt = async (list) => { for (const i of list) await look(span[i]); };
     let never = false;
@@ -126,7 +128,9 @@ export async function hardToRead(scene, budget = 4000) {
       // That is meant, so only the time it can be seen counts. It is found from five looks and then by halving.
       const five = [...new Set([Math.min(1, last), index(0.15), index(0.5), index(0.85), Math.max(0, last - 1)])].sort((a, b) => a - b);
       await lookAt(five);
-      const known = five.filter((i) => at.has(span[i])), seen = known.filter((i) => !gone(i));
+      // Between five looks it can still be there for a while.
+      for (const q of [0.33, 0.67, 0.42, 0.58, 0.24, 0.76, 0.08, 0.92]) { if (five.some((i) => at.has(span[i]) && !gone(i))) break; five.push(index(q)); await lookAt([index(q)]); }
+      const known = [...new Set(five)].sort((a, b) => a - b).filter((i) => at.has(span[i])), seen = known.filter((i) => !gone(i));
       if (!known.length || performance.now() - began > budget) continue;
       never = !seen.length;
       if (!never) {

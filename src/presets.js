@@ -39,7 +39,7 @@ export function parsePreset(value, where, problems) {
     problems.push(`${where} must be "name start duration", e.g. "pop 0.5 0.4", and may end with an ease, e.g. "draw 0.5 3 lin"; names: ${PRESETS.join(', ')}; eases: ${Object.keys(EASES).join(', ')}`);
     return null;
   }
-  if (name === 'type' && ease !== undefined) { problems.push(`${where}: letters of "type" appear evenly, so it takes no ease`); return null; }
+  if (name === 'type' && ease !== undefined && ease !== 'lin') { problems.push(`${where}: letters of "type" appear evenly, so it takes no ease`); return null; }
   const given = EASES[ease], curve = given ?? CURVES[name] ?? out3;
   // A given ease means the same on the way out as in a key: "in" starts slowly. u runs backwards there.
   return { name, start, length, curve, leave: given ? (u) => 1 - given(1 - u) : curve };

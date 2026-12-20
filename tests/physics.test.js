@@ -36,6 +36,24 @@ test('bad fall settings are explained', () => {
   assert.throws(make({ fall: { floor: 5 }, k: { 1: { y: 3 } } }), /not both/);
 });
 
+test('thrown copies in groups: hidden before the group starts, no support for a falling one, another burst for each copy', () => {
+  const compile = (el, dur = 6) => compileScene({ dur, el: [el] }), count = (el, t) => (compile(el).svgAt(t).match(/<circle/g) ?? []).length;
+  const lava = { t: 'circle', r: 10, x: 640, y: 330, loop: 1.6, fly: { speed: 750, spread: 50 }, rep: { n: 40, jit: [20, 0, 1.6] } };
+  assert.deepEqual([0, 1, 1.99, 2.01].map((t) => count({ t: 'group', at: 2, el: [lava] }, t)), [0, 0, 0, 40]); assert.equal(count(lava, 0), 40);
+  assert.equal(count({ t: 'group', at: 2, el: [{ t: 'circle', r: 9, loop: 1, k: { 0.5: { x: 40 } } }] }, 1), 1, 'a lamp that blinks on a waiting car stays');
+  // A crate that throws up dust as it lands stands on the floor, not on the dust.
+  const crate = (more) => ({ t: 'group', x: 640, y: 100, fall: { floor: 600, bounce: 0, squash: 0 }, el: [{ t: 'rect', w: 100, h: 100 }, ...more] }), dust = { t: 'circle', r: 10, y: 50, at: 0.65, fly: { speed: 300, spread: 160 }, rep: { n: 20, jit: [30, 30] } };
+  const height = (more) => compile(crate(more)).svgAt(5).match(/translate\(640 ([\d.]+)\)/)[1];
+  assert.equal(height([]), '550'); for (const d of [dust, { ...dust, at: 0, y: 80 }]) assert.equal(height([d]), '550');
+  const burst = { t: 'circle', r: 4, fly: { speed: 300, spread: 360 }, rep: { n: 12 } }, spots = (el, t = 0.3) => [...compile(el).svgAt(t).matchAll(/translate\(([-\d.]+) ([-\d.]+)\)(?=[^<]*><circle)/g)].map((m) => m.slice(1).join());
+  assert.equal(new Set(spots({ t: 'group', x: 300, y: 300, el: [burst], rep: { n: 3 } })).size, 36);
+  assert.equal(new Set(spots({ t: 'group', x: 640, y: 360, el: [{ ...burst, rep: undefined }], rep: { n: 5 } })).size, 5);
+  assert.equal(new Set(spots({ t: 'group', el: [{ t: 'circle', r: 4, fly: { speed: 300, angle: -60 } }], x: 300, y: 300, rep: { n: 3, x: 200 } })).size, 1, 'without spread every player throws the same way');
+  // Symbols thrown from one point lie over each other at first. Labels that do are still reported.
+  const hearts = { t: 'text', text: 'x', size: 40, x: 640, y: 500, rep: { n: 12, vals: { text: ['★', '♥', '●'] } } };
+  assert.deepEqual(compile({ ...hearts, fly: { speed: 900, spread: 70 } }).warnings, []); assert.match(compile(hearts).warnings.join(), /overlap/);
+});
+
 test('thrown things fly in an arc, each copy its own way', () => {
   const at = (el, t, dur = 6) => compileScene({ dur, el: [el] }).svgAt(t), dot = { t: 'circle', r: 5 }, rad = Math.PI / 180;
   const place = (t, { speed = 700, angle = -90, g = 900 } = {}) => ({ x: 640 + speed * Math.cos(angle * rad) * t, y: 600 + speed * Math.sin(angle * rad) * t + (g * t * t) / 2 });

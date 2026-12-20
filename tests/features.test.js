@@ -36,6 +36,7 @@ test('a preset can be given an ease, so a drawn line keeps pace with what moves 
   for (const name of PRESETS.filter((x) => x !== 'type')) for (const ease of Object.keys(EASES)) for (const t of [0.1, 0.5, 1.3, 2.9, 3.5]) assert.doesNotMatch(at({ t: 'rect', x: 300, y: 300, w: 80, h: 80, stroke: '#fff', in: `${name} 0 2 ${ease}`, out: `${name} 2.5 2 ${ease}` }, t), /NaN|Infinity|(opacity|stdDeviation)="-/, `${name} ${ease} ${t}`);
   assert.throws(() => at({ t: 'rect', w: 5, h: 5, in: 'pop 0 1 quick' }, 1), /may end with an ease/);
   assert.throws(() => at({ t: 'text', text: 'abc', in: 'type 0 1 in' }, 1), /takes no ease/);
+  assert.equal(at({ t: 'text', text: 'abc', in: 'type 0 1 lin' }, 0.5), at({ t: 'text', text: 'abc', in: 'type 0 1' }, 0.5)); // that is what it does anyway
   // On the way out an ease means the same as in a key.
   for (const e of ['in', 'out', 'in3', 'expo', 'hold']) for (const t of [1.2, 1.5, 1.8]) {
     const box = { t: 'rect', x: 300, y: 300, w: 80, h: 80 }, opacity = (el) => Number(/ opacity="([\d.]+)"/.exec(at(el, t))?.[1] ?? 1);
