@@ -34,6 +34,8 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - **Check the checker:** the first fuzzer's random numbers repeated after about 10,000 draws, so its long clean runs kept testing the same scenes. The replacement found three more native crashes in under a minute.
 - **Crashes are not enough:** the fuzzer only noticed crashes, so a wrong picture could pass. Every fifth case now also draws the frame without the shortcuts (text outlines, small glow pictures) and compares. The first run found the skewed glows above within a minute, which the hand-written tests had missed.
 - **Test the limits of tests:** a limit on how many pixels may differ proves little by itself. A test now checks that text a twentieth of a pixel off would exceed it.
+- **Landing of groups:** a falling group lands on its lowest part that is visible at the moment it first reaches the floor. An earlier rule looked at time 0 only, so a leg that popped in a tenth of a second later sank through the floor.
+- **Turned glows:** the small glow picture also differed visibly from the exact filter for turned groups with uneven scale, or with a shadow inside. Those use the exact filter now.
 - **RIFE input format:** RIFE turns PNGs with an alpha channel into noise. Give it RGB.
 - **Boxed glow:** filter areas sized as a percentage of the element cut large glows into a square. The engine now sizes them from the blur radius. Two trial agents reported this independently.
 - **Before the first key:** a property with no static value holds its first key's value. The earlier rule (drift from the default) made elements appear before their entrance.
@@ -42,6 +44,7 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 
 ## Limits
 
+- The shadow of a group is lost when its children lie more than about half a frame outside the picture, even if the shadow itself would reach into it. Set the shadow on the children instead. Drawing them would risk the native crash described above.
 - Motion graphics, explainers and stylised scenes only. It cannot make photorealistic footage.
 - Emoji are drawn in one colour, because the renderer does not support colour emoji fonts.
 - Text in joined or right-to-left scripts is drawn correctly but cannot be animated letter by letter.
