@@ -1,0 +1,152 @@
+// Pipeline: scene -> frames -> mp4. Frames are streamed to ffmpeg, so vector mode writes no PNGs.
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, stat, statfs, writeFile, rename } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileScene } from './scene.js';
+import { rasterize, renderPng } from './raster.js';
+
+export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
+const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
+const MIN_FREE_BYTES = 5e9;
+
+/** Run a program with a time limit, keeping only the tail of its output. */
+export function run(cmd, args, { timeout = 600_000, cwd, feed } = {}) {
+  return new Promise((ok, fail) => {
+    const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: [feed ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    let out = '', err = '', fed = Promise.resolve(), timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeout);
+    child.stdout.on('data', (d) => { out = (out + d).slice(-20_000); });
+    child.stderr.on('data', (d) => { err = (err + d).slice(-4_000); });
+    child.on('error', (e) => { clearTimeout(timer); fail(new Error(`could not start ${cmd}: ${e.message}`)); });
+    child.on('close', async (code) => {
+      clearTimeout(timer);
+      const fedError = await fed.then(() => null, (e) => e);
+      if (code === 0 && !fedError) ok(out);
+      else fail(code === 0 ? fedError : new Error(`${cmd} ${timedOut ? `timed out after ${timeout / 1000}s` : `exited with code ${code}`}: ${err.trim().split('\n').slice(-6).join('\n')}`));
+    });
+    if (feed) {
+      let closed = false;
+      child.stdin.on('error', () => {}); // a crash is reported through the exit code
+      child.on('close', () => { closed = true; });
+      const write = (buf) => new Promise((r, j) => {
+        if (closed) return j(new Error(`${cmd} stopped early`));
+        const stop = () => j(new Error(`${cmd} stopped early`));
+        child.once('close', stop);
+        child.stdin.write(buf, () => { child.off('close', stop); r(); });
+      });
+      fed = feed(write).finally(() => child.stdin.end());
+      fed.catch(() => child.kill());
+    }
+  });
+}
+
+async function checkDisk(dir) {
+  const s = await statfs(dir);
+  if (s.bavail * s.bsize < MIN_FREE_BYTES) throw new Error(`less than ${MIN_FREE_BYTES / 1e9} GB free on the output drive; refusing to render`);
+}
+
+let rifeCache;
+export function findRife() {
+  if (process.env.RIFE_PATH) return existsSync(process.env.RIFE_PATH) ? process.env.RIFE_PATH : null;
+  if (rifeCache !== undefined) return rifeCache;
+  const base = join(ROOT, 'vendor', 'rife'), exe = process.platform === 'win32' ? 'rife-ncnn-vulkan.exe' : 'rife-ncnn-vulkan';
+  rifeCache = null;
+  if (existsSync(base)) for (const d of readdirSync(base)) if (existsSync(join(base, d, exe))) rifeCache = join(base, d, exe);
+  return rifeCache;
+}
+
+// Tag and convert as BT.709; ffmpeg's default BT.601 maths shifts colours in HD players.
+const COLOR = ['-vf', 'scale=out_color_matrix=bt709:out_range=tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
+const x264 = (crf, preset) => ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', String(crf), '-preset', preset, ...COLOR, '-movflags', '+faststart'];
+
+export async function probe(file) {
+  const j = JSON.parse(await run(FFPROBE, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt,nb_frames,r_frame_rate:format=duration,size', '-of', 'json', file], { timeout: 30_000 }));
+  const v = j.streams.find((s) => s.codec_type === 'video');
+  return { codec: v.codec_name, width: v.width, height: v.height, pix_fmt: v.pix_fmt, frames: Number(v.nb_frames), fps: v.r_frame_rate, duration: Number(j.format.duration), bytes: Number(j.format.size), audio: j.streams.some((s) => s.codec_type === 'audio') };
+}
+
+/** Save still PNGs at the given times, for previews and for RIFE anchors. */
+export async function renderStills(spec, times, dir, { scale = 1 } = {}) {
+  const scene = compileScene(spec);
+  await mkdir(dir, { recursive: true });
+  const files = [];
+  for (const [i, t] of times.entries()) {
+    const file = join(dir, `frame_${String(i).padStart(3, '0')}.png`);
+    await writeFile(file, renderPng(scene.svgAt(t, scale)));
+    files.push(file);
+  }
+  return files;
+}
+
+async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, model = 'rife-v4.6' }) {
+  const exe = findRife();
+  if (!exe) throw new Error('RIFE is not installed');
+  await mkdir(join(ROOT, 'interpolated'), { recursive: true });
+  const work = await mkdtemp(join(ROOT, 'interpolated', 'job-'));
+  try {
+    const inDir = join(work, 'in'), outDir = join(work, 'out');
+    await mkdir(inDir); await mkdir(outDir);
+    const count = Math.max(2, Math.round(scene.dur * sourceFps));
+    // Anchors are spread so that the first and last output frames land on real renders.
+    const times = Array.from({ length: count }, (_, i) => (i * (scene.frames - 1)) / (count - 1) / scene.fps);
+    const { width, height } = { width: scene.W, height: scene.H };
+    await rasterize(spec, times, (px, i) => run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-i', '-', '-pix_fmt', 'rgb24', join(inDir, `${String(i).padStart(8, '0')}.png`)], { feed: (write) => write(px), timeout: 30_000 }));
+    await run(exe, ['-i', inDir, '-o', outDir, '-n', String(scene.frames), '-m', model, '-f', '%08d.png'], { cwd: dirname(exe), timeout: 900_000 });
+    const made = readdirSync(outDir).length;
+    if (made < scene.frames) throw new Error(`RIFE produced ${made} of ${scene.frames} frames`);
+    await run(FFMPEG, ['-v', 'error', '-y', '-framerate', String(scene.fps), '-i', join(outDir, '%08d.png'), ...audioArgs.input, ...x264(crf, preset), ...audioArgs.output, '-t', String(scene.dur), out]);
+    return count;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Render a scene to mp4.
+ * mode: "vector" (default, exact), "hybrid" (vector at half rate, then RIFE x2), "rife" (RIFE from sparse anchors).
+ */
+export async function createVideo(spec, { output, mode = 'vector', crf = 18, preset = 'medium', anchorFps = 2, workers } = {}) {
+  const started = performance.now(), scene = compileScene(spec), notes = [];
+  if (!['vector', 'hybrid', 'rife'].includes(mode)) throw new Error(`unknown mode "${mode}"; use vector, hybrid or rife`);
+  const out = resolve(output || join(ROOT, 'output', `video-${Date.now()}.mp4`));
+  if (!out.toLowerCase().endsWith('.mp4')) throw new Error('output must end in .mp4');
+  await mkdir(dirname(out), { recursive: true });
+  await checkDisk(dirname(out));
+  const tmp = out.replace(/\.mp4$/i, `.${process.pid}.part.mp4`);
+  const audioArgs = { input: [], output: ['-an'] };
+  if (scene.audio) {
+    if (!existsSync(scene.audio)) throw new Error(`audio file not found: ${scene.audio}`);
+    audioArgs.input = ['-i', scene.audio];
+    audioArgs.output = ['-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '192k', '-af', 'apad'];
+  }
+  let rendered = scene.frames, used = mode;
+  try {
+    if (mode !== 'vector') {
+      try {
+        rendered = await rifeVideo(scene, spec, tmp, { sourceFps: mode === 'hybrid' ? scene.fps / 2 : anchorFps, crf, preset, audioArgs });
+      } catch (err) {
+        notes.push(`RIFE failed, used vector mode instead: ${err.message.slice(0, 200)}`);
+        used = 'vector';
+      }
+    }
+    if (used === 'vector') {
+      rendered = scene.frames;
+      const times = Array.from({ length: scene.frames }, (_, i) => i / scene.fps);
+      await run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${scene.W}x${scene.H}`, '-framerate', String(scene.fps), '-i', '-', ...audioArgs.input, ...x264(crf, preset), ...audioArgs.output, '-t', String(scene.dur), tmp], {
+        timeout: 1_800_000,
+        feed: (write) => rasterize(spec, times, write, { workers }),
+      });
+    }
+    await rename(tmp, out);
+  } finally {
+    await rm(tmp, { force: true });
+  }
+  const seconds = (performance.now() - started) / 1000;
+  return {
+    path: out, mode: used, size: `${scene.W}x${scene.H}`, fps: scene.fps, duration: scene.dur, frames: scene.frames, rendered,
+    seconds: Number(seconds.toFixed(2)), realtime: Number((scene.dur / seconds).toFixed(2)), bytes: (await stat(out)).size, ...(notes.length && { notes }),
+  };
+}
