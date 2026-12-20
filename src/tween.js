@@ -28,6 +28,11 @@ const NAMED = { white: '#ffffff', black: '#000000', red: '#ff0000', green: '#008
 /** Parse to [r, g, b, a] in 0..1, or null when it is not a colour we can mix. */
 export function parseColor(c) {
   if (typeof c !== 'string') return null;
+  const fn = /^rgba?\(([^)]+)\)$/i.exec(c);
+  if (fn) {
+    const v = fn[1].split(/[\s,/]+/).filter(Boolean).map((x, i) => (x.endsWith('%') ? parseFloat(x) / 100 : parseFloat(x) / (i < 3 ? 255 : 1)));
+    return v.length >= 3 && v.every(Number.isFinite) ? [v[0], v[1], v[2], v[3] ?? 1] : null;
+  }
   let h = Object.hasOwn(NAMED, c) ? NAMED[c] : c;
   if (!/^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(h)) return null;
   h = h.slice(1);

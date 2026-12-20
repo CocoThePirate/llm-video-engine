@@ -38,3 +38,71 @@ test('along: follows the path by distance and can face forwards', () => {
   assert.match(svg(el, 0.75), /translate\(100 50\)rotate\(90\)/);
   assert.throws(() => svg({ ...dot, along: 'nope' }, 0), /along/);
 });
+
+test('effects off screen are left out, because the renderer crashes on distant ones', async () => {
+  const { renderPng } = await import('../src/raster.js');
+  const far = [{ x: -900 }, { x: 3000 }, { y: -900 }, { y: 2000 }, { x: 5000 }, { y: 1e9 }, { x: -900, rot: 30, s: 2 }];
+  for (const fx of [{ glow: '20 #f00' }, { blur: 10 }, { shadow: '4 4 8' }]) for (const pos of far) {
+    const s = svg({ ...dot, r: 50, x: 640, y: 360, ...pos, ...fx }, 0);
+    assert.ok(!s.includes('<filter'), JSON.stringify({ fx, pos }));
+  }
+  // Sweep slowly across every edge: these must all draw without taking the process down.
+  for (let x = -130; x < 130; x += 3) for (const at of [{ x, y: 90 }, { x: 320 + x, y: 90 }, { x: 160, y: x }, { x: 160, y: 180 + x }]) {
+    const group = { t: 'group', ...at, glow: '15', el: [{ t: 'circle', r: 20 }, { t: 'text', text: 'Hi', size: 30, blur: 4 }] };
+    assert.ok(renderPng(svg(group, 0, { size: [320, 180] })).length > 100);
+  }
+});
+
+test('culling never removes something visible', async () => {
+  const { Resvg } = await import('@resvg/resvg-js');
+  const { textFonts } = await import('../src/fonts.js');
+  const cases = [{ t: 'circle', r: 30, stroke: '#fff', sw: 20 }, { t: 'rect', w: 80, h: 20, rot: 45 }, { t: 'path', d: 'M0 0C100 -80 100 80 0 0', px: 40 }, { t: 'line', pts: [[0, 0], [60, 60]], sw: 16 }, { t: 'text', text: 'Wjg', size: 40, anchor: 'l' }, { t: 'group', s: 1.5, skew: 20, el: [{ t: 'rect', w: 30, h: 60, x: 20 }] }];
+  const litIn = (s, x0, y0, w, h) => { const r = new Resvg(s, { font: textFonts }).render(), px = r.pixels; let n = 0; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (px[(y * r.width + x) * 4] > 40) n++; return n; };
+  let culled = 0;
+  for (const el of cases) for (let x = -100; x <= 420; x += 13) {
+    const top = { size: [320, 180], bg: '#000', cam: { x: 200, s: 1.2, rot: 10 } }, s = svg({ ...el, x, y: 90 }, 0, top);
+    if (s.includes('<g ')) continue;
+    // It was culled. Draw the same thing on a canvas with 400px of margin, then look only at the real frame.
+    culled++;
+    const wide = svg({ ...el, x: x + 400, y: 490 }, 0, { size: [1120, 980], bg: '#000', cam: { x: 600, y: 490, s: 1.2, rot: 10 } });
+    assert.ok(wide.includes('<g '), 'the comparison must draw it');
+    assert.ok(litIn(wide, 400, 400, 320, 180) <= 12, `${el.t} at ${x} was visible`);
+  }
+  assert.ok(culled > 20, `only ${culled} cases were culled, so this test proves little`);
+});
+
+test('a dashed line keeps its dashes while it draws', () => {
+  const el = { t: 'line', pts: [[0, 90], [300, 90]], dash: '10 5', trim: 0.5 };
+  const dashes = /stroke-dasharray="([^"]+)"/.exec(svg(el, 0))[1].split(' ').map(Number);
+  assert.ok(dashes.length >= 20);
+  // Every other value is a dash; ten 10px dashes and their gaps fill the first 150px.
+  assert.equal(dashes.filter((_, i) => i % 2 === 0).reduce((a, b) => a + b, 0), 100);
+  assert.ok(dashes.at(-1) > 150, 'the rest of the line must stay hidden');
+});
+
+test('wrong value types are explained instead of drawing garbage', () => {
+  const bad = [[{ fill: null }, /fill must be a colour/], [{ fill: 'lin x #f00 #00f' }, /fill must be/], [{ fill: 'lin 90' }, /fill must be/], [{ glow: {} }, /glow must look like/], [{ shadow: 'big' }, /shadow must look like/], [{ show: 5 }, /show must be/], [{ dash: 'x' }, /dash must be/], [{ k: { 1: { fill: null } } }, /fill must be/], [{ k: { 1: { w: 5 } } }, /unknown property "w"/]];
+  for (const [extra, want] of bad) assert.throws(() => svg({ ...dot, ...extra }, 0), want, JSON.stringify(extra));
+  for (const pts of [[], 5, [[1]], [null, null]]) assert.throws(() => svg({ t: 'line', pts }, 0), /at least two/);
+  assert.throws(() => svg({ t: 'text', text: {} }, 0), /must be a string/);
+  assert.throws(() => svg(dot, 0, { bg: { 1: null } }), /bg.*must be a colour/);
+  for (const fill of ['#f80', '#ff880080', 'tomato', 'none', 'rgba(0, 0, 0, 0.5)', 'hsl(20 50% 50%)', 'rad rgb(1, 2, 3) #fff']) svg({ ...dot, fill }, 0);
+});
+
+test('spin turns steadily and grow keeps the base of a bar still', () => {
+  assert.match(svg({ ...dot, spin: 90 }, 2), /rotate\(180\)/);
+  const bar = { t: 'rect', w: 40, h: 200, x: 100, y: 300, in: 'grow 0 1' };
+  for (const t of [0.1, 0.4, 0.9]) {
+    const [, y, sy] = /translate\(100 ([\d.]+)\)scale\(1 ([\d.]+)\)/.exec(svg(bar, t)).map(Number);
+    assert.ok(Math.abs(y + 100 * sy - 400) < 0.2, `base moved to ${y + 100 * sy}`);
+  }
+});
+
+test('the camera can follow an element nested in spinning groups', () => {
+  const el = { t: 'group', x: 640, y: 360, spin: 90, el: [{ ...dot, id: 'earth', x: 200 }] };
+  const centre = (t, cam) => /translate\((-[\d.]+) (-[\d.]+)\)/.exec(svg(el, t, { cam })).slice(1).map((v) => -v);
+  assert.deepEqual(centre(0, { follow: 'earth' }), [840, 360]);
+  assert.deepEqual(centre(1, { follow: 'earth' }), [640, 560]);
+  assert.deepEqual(centre(0, { follow: 'earth', f: 0.5, s: 2 }), [740, 360]);
+  assert.throws(() => svg(el, 0, { cam: { follow: 'mars' } }), /no element with id "mars"/);
+});

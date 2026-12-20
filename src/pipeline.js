@@ -106,7 +106,7 @@ export async function previewSheet(spec, { times, output } = {}) {
   const scene = compileScene(spec);
   const at = times ?? Array.from({ length: 6 }, (_, i) => Number(((scene.dur * (i + 0.5)) / 6).toFixed(2)));
   const cols = at.length > 1 ? 2 : 1, scale = Math.min(1, 720 / cols / scene.W);
-  const out = resolve(output || join(ROOT, 'output', `preview-${process.pid}.jpg`));
+  const out = resolve(output || join(ROOT, 'output', `preview.jpg`));
   await mkdir(dirname(out), { recursive: true });
   await run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${Math.round(scene.W * scale)}x${Math.round(scene.H * scale)}`, '-i', '-', '-vf', `tile=${cols}x${Math.ceil(at.length / cols)}:padding=4:color=gray`, '-frames:v', '1', '-q:v', '6', '-update', '1', out], {
     timeout: 60_000,

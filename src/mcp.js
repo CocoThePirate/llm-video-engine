@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { createVideo, previewSheet, ROOT } from './pipeline.js';
+import { ROOT, run } from './pipeline.js';
 
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const server = new McpServer({ name: 'llm-video-engine', version });
@@ -18,6 +18,15 @@ const parse = (s) => {
 };
 
 const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
+
+// Each job runs in its own process: a crash in native rendering code becomes an error reply
+// instead of taking the server down, and memory is returned after every render.
+async function job(op, scene, options) {
+  const out = await run(process.execPath, [join(ROOT, 'src', 'job.js')], { timeout: 1_900_000, feed: (write) => write(JSON.stringify({ op, scene, options })) });
+  const { error, result } = JSON.parse(out);
+  if (error) throw new Error(error);
+  return result;
+}
 
 // Renders already use every core, so run them one after another.
 let queue = Promise.resolve();
@@ -50,12 +59,12 @@ server.registerTool('create_video', {
     output: z.string().optional().describe('Output .mp4 path. A bare file name is saved in the engine output folder.'),
     mode: z.enum(['vector', 'hybrid', 'rife']).optional().describe('vector (default): exact and fastest. hybrid: RIFE doubles the frame rate. rife: experimental, ghosts on large motion.'),
   },
-}, tool(({ scene: s, output, mode }) => createVideo(parse(s), { output: safeOutput(output), mode })));
+}, tool(({ scene: s, output, mode }) => job('render', parse(s), { output: safeOutput(output), mode })));
 
 server.registerTool('preview_video', {
   title: 'Preview scene',
   description: 'Quickly render a few moments of a scene into one small JPEG contact sheet to check composition. Returns the image path.',
   inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments.') },
-}, tool(({ scene: s, times }) => previewSheet(parse(s), { times })));
+}, tool(({ scene: s, times }) => job('preview', parse(s), { times })));
 
 await server.connect(new StdioServerTransport());

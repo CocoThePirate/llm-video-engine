@@ -14,6 +14,7 @@ Token counts are estimates (3 characters per token), because Claude's tokenizer 
 | iter-2 | 342 | 683 | 323 | 548 | 328 |
 | iter-3 | 133 | 683 | 323 | 548 | 328 |
 | iter-5 | 133 | 684 | 323 | 548 | 328 |
+| iter-7 | 133 | 684 | 323 | 548 | 328 |
 
 ## Render time (seconds)
 
@@ -24,6 +25,7 @@ Token counts are estimates (3 characters per token), because Claude's tokenizer 
 | iter-2 | 0.79 | 1.46 | 1.45 | 2.26 | 1.82 |
 | iter-3 | 0.83 | 1.48 | 1.43 | 2.3 | 1.83 |
 | iter-5 | 0.84 | 1.53 | 1.51 | 2.34 | 1.85 |
+| iter-7 | 0.81 | 1.51 | 1.44 | 2.54 | 1.86 |
 
 ## File size (KB)
 
@@ -34,6 +36,7 @@ Token counts are estimates (3 characters per token), because Claude's tokenizer 
 | iter-2 | 87 | 290 | 452 | 492 | 260 |
 | iter-3 | 92 | 290 | 452 | 492 | 260 |
 | iter-5 | 92 | 290 | 452 | 492 | 260 |
+| iter-7 | 92 | 290 | 452 | 491 | 260 |
 
 ## RIFE modes (single runs)
 

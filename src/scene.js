@@ -1,12 +1,12 @@
 // Scene compiler: validates the compact JSON spec and turns any time t into an SVG string.
-import { makeTrack, EASES } from './tween.js';
+import { makeTrack, parseColor, EASES } from './tween.js';
 import { parsePath, pathLength, pointAt, toD } from './path.js';
 import { esc, fontAttrs, layoutPieces, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
 import { checkAudio } from './audio.js';
 
-const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'rep', 'along', 'p', 'turn'];
+const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'rep', 'along', 'p', 'turn', 'spin'];
 const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
@@ -18,10 +18,9 @@ const TYPES = {
   use: ['ref'],
 };
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
-const ALL_PROPS = new Set([...COMMON, ...Object.values(TYPES).flat()]);
 const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'fall', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
-const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n']);
+const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin']);
 const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120 };
 
@@ -47,8 +46,34 @@ function nearest(word, options) {
   return best && best[0] <= 2 ? ` (did you mean "${best[1]}"?)` : '';
 }
 
+const isColor = (c) => parseColor(c) !== null || /^[a-z]+$/i.test(c) || /^hsla?\([^)]+\)$/i.test(c);
+const numbers = (v, min) => Array.isArray(v) && v.length >= min && v.every(Number.isFinite);
+/** Split a paint into parts without breaking "rgba(0, 0, 0, 0.5)" at its spaces. */
+const paintParts = (v) => String(v).trim().replace(/\([^)]*\)/g, (m) => m.replace(/\s+/g, '')).split(/\s+/);
+
+/** Why a value will not work for a property, or undefined when it is fine. */
+function badValue(p, v) {
+  if (p === 'fill' || p === 'stroke') {
+    const [kind, ...rest] = typeof v === 'string' ? paintParts(v) : [''];
+    if (kind === 'lin' && rest.length >= 3 && Number.isFinite(Number(rest[0])) && rest.slice(1).every(isColor)) return undefined;
+    if (kind === 'rad' && rest.length >= 2 && rest.every(isColor)) return undefined;
+    if (!rest.length && kind !== 'lin' && kind !== 'rad' && isColor(kind)) return undefined;
+    return 'must be a colour such as "#f80", "lin 90 #f80 #08f" or "rad #fff #08f"';
+  }
+  if (p === 'pts') return Array.isArray(v) && v.length >= 2 && v.every((q) => numbers(q, 2)) ? undefined : 'must be at least two [x,y] points';
+  if (p === 'show') return numbers(v, 1) ? undefined : 'must be [from, to] in seconds';
+  if (p === 'dash') return numbers(v, 1) || (typeof v === 'string' && numbers(v.trim().split(/[\s,]+/).map(Number), 1)) ? undefined : 'must be lengths such as "12 8"';
+  if (p === 'glow' || p === 'shadow') {
+    const parts = typeof v === 'string' || typeof v === 'number' ? paintParts(v) : [], n = p === 'glow' ? 1 : 3;
+    return parts.length >= n && parts.length <= n + 1 && parts.slice(0, n).every((q) => Number.isFinite(Number(q))) && (parts.length === n || isColor(parts[n])) ? undefined : `must look like ${p === 'glow' ? '"30 #ffd98a"' : '"4 6 10 #0008"'}`;
+  }
+  if (p === 'text') return ['string', 'number'].includes(typeof v) ? undefined : 'must be a string';
+  if (['d', 'along', 'font', 'anchor', 'ref', 'id', 'in', 'out', 'split'].includes(p)) return typeof v === 'string' ? undefined : 'must be a string';
+  return undefined;
+}
+
 /** Turn base props plus a `k` map of time -> changed props into one track per property. */
-function buildTracks(base, k, where, problems) {
+function buildTracks(base, k, where, problems, allowed) {
   const tracks = {}, lists = {};
   if (k !== undefined && (typeof k !== 'object' || k === null || Array.isArray(k))) {
     problems.push(`${where}.k must be an object of time -> changes, e.g. {"0":{"x":0},"1.5":{"x":400}}`);
@@ -60,9 +85,11 @@ function buildTracks(base, k, where, problems) {
     const { e, ...changes } = k[raw] || {};
     if (e !== undefined && !Object.hasOwn(EASES, e)) problems.push(`${where}.k["${raw}"].e: unknown ease "${e}"; use ${Object.keys(EASES).join(', ')}`);
     for (const [p, v] of Object.entries(changes)) {
-      if (!ALL_PROPS.has(p)) { problems.push(`${where}.k["${raw}"]: unknown property "${p}"${nearest(p, ALL_PROPS)}`); continue; }
+      if (!allowed.has(p)) { problems.push(`${where}.k["${raw}"]: unknown property "${p}"${nearest(p, allowed)}`); continue; }
       if (NOT_KEYABLE.has(p)) { problems.push(`${where}.k["${raw}"]: "${p}" cannot be animated`); continue; }
       if (NUMERIC.has(p) && !Number.isFinite(v)) { problems.push(`${where}.k["${raw}"].${p} must be a number`); continue; }
+      const why = badValue(p, v);
+      if (why) { problems.push(`${where}.k["${raw}"].${p} ${why}`); continue; }
       (lists[p] ||= []).push({ t, v, e: Object.hasOwn(EASES, e ?? '') ? e : undefined });
     }
   }
@@ -86,9 +113,10 @@ function compileElement(spec, where, ctx) {
   for (const [p, v] of Object.entries(spec)) {
     if (!allowed.has(p)) problems.push(`${name}: unknown property "${p}" for ${type}${nearest(p, allowed)}`);
     else if (NUMERIC.has(p) && !Number.isFinite(v)) problems.push(`${name}.${p} must be a number`);
+    else if (badValue(p, v)) problems.push(`${name}.${p} ${badValue(p, v)}`);
   }
   for (const p of REQUIRED[type]) if (spec[p] === undefined && !Object.values(spec.k || {}).some((c) => c?.[p] !== undefined)) problems.push(`${name}: ${type} needs "${p}"`);
-  const tracks = buildTracks(spec, spec.k, name, problems);
+  const tracks = buildTracks(spec, spec.k, name, problems, allowed);
   if (type === 'path') {
     for (const d of [spec.d, ...Object.values(spec.k || {}).map((c) => c?.d)]) {
       if (d === undefined) continue;
@@ -178,15 +206,19 @@ export function compileScene(input) {
   const ids = new Set();
   for (const { spec } of nodes) if (spec.id) { if (ids.has(spec.id)) problems.push(`duplicate id "${spec.id}"`); ids.add(spec.id); }
 
-  const camBase = { x: W / 2, y: H / 2, s: 1, rot: 0 };
-  const { k: camKeys, osc: camOsc, ...camSpec } = input.cam || {};
-  for (const p of Object.keys(camSpec)) if (!(p in camBase)) problems.push(`cam: unknown property "${p}"; use x, y, s, rot, k, osc`);
-  const cam = { spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, ...camSpec }, camKeys, 'cam', problems), osc: Object.entries(camOsc || {}) };
+  const camBase = { x: W / 2, y: H / 2, s: 1, rot: 0, f: 1 };
+  const { k: camKeys, osc: camOsc, follow, ...camSpec } = input.cam || {};
+  for (const p of Object.keys(camSpec)) if (!(p in camBase)) problems.push(`cam: unknown property "${p}"; use x, y, s, rot, follow, f, k, osc`);
+    else if (!Number.isFinite(camSpec[p])) problems.push(`cam.${p} must be a number`);
+  const target = follow === undefined ? undefined : findPath(nodes, follow);
+  if (follow !== undefined && !target) problems.push(`cam.follow: no element with id "${follow}"`);
+  const cam = { spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: Object.entries(camOsc || {}) };
   const bg = input.bg ?? '#000';
-  const bgTrack = typeof bg === 'object' ? buildTracks({}, Object.fromEntries(Object.entries(bg).map(([t, v]) => [t, { fill: v }])), 'bg', problems).fill : () => bg;
+  if (typeof bg !== 'object' && badValue('fill', bg)) problems.push(`bg ${badValue('fill', bg)}`);
+  const bgTrack = typeof bg === 'object' && Object.keys(bg).length ? buildTracks({}, Object.fromEntries(Object.entries(bg).map(([t, v]) => [t, { fill: v }])), 'bg', problems, new Set(['fill'])).fill : () => bg;
 
   if (problems.length) throw new SceneError(problems);
-  const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack };
+  const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack, target };
   return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, warnings: findClippedText(scene), svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
@@ -194,6 +226,32 @@ export function compileScene(input) {
 const COUNTER = /\{n(?::(\d))?\}/;
 function formatText(p) {
   return String(p.text).replace(new RegExp(COUNTER, 'g'), (_, digits = 0) => (p.n ?? 0).toLocaleString('en-US', { minimumFractionDigits: Number(digits), maximumFractionDigits: Number(digits) }));
+}
+
+/** The chain of nested nodes from the top level down to the element with this id. */
+function findPath(nodes, id) {
+  for (const n of nodes) {
+    if (n.spec.id === id) return [n];
+    const rest = n.children && findPath(n.children, id);
+    if (rest) return [n, ...rest];
+  }
+  return undefined;
+}
+
+function localTime({ at = 0, loop }, t) {
+  const lt = t - at;
+  return loop > 0 ? ((lt % loop) + loop) % loop : lt;
+}
+
+/** Camera properties at t; with `follow`, x and y move towards the target by the fraction f. */
+function cameraAt(scene, t) {
+  const c = propsAt(scene.cam, t);
+  if (scene.target) {
+    let m = [1, 0, 0, 1, 0, 0], lt = t;
+    for (const n of scene.target) { lt = localTime(n.spec, lt); const p = propsAt(n, lt); m = mul(m, place(p.x, p.y, p.rot, p.skew, p.s * p.sx, p.s * p.sy, p.px, p.py)); }
+    c.x += (m[4] - c.x) * c.f; c.y += (m[5] - c.y) * c.f;
+  }
+  return c;
 }
 
 function propsAt(node, t) {
@@ -205,6 +263,7 @@ function propsAt(node, t) {
     const gate = Math.min(1, Math.max(0, (t - from) / 0.25), Math.max(0, (to - t) / 0.25));
     if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * t) / period + phase * 2 * Math.PI);
   }
+  if (p.spin) p.rot += p.spin * t;
   if (p.along) {
     const q = pointAt(p.along, p.p ?? 0);
     p.x += q.x; p.y += q.y;
@@ -234,7 +293,7 @@ class Defs {
 }
 
 function paint(value, defs) {
-  const parts = String(value).trim().split(/\s+/);
+  const parts = paintParts(value);
   if (parts.length === 1) return esc(value);
   const kind = parts.shift();
   let head = '<radialGradient id="ID">', tail = '</radialGradient>';
@@ -246,30 +305,82 @@ function paint(value, defs) {
   return defs.add(head + parts.map((c, i) => `<stop offset="${num(i / Math.max(1, parts.length - 1))}" stop-color="${esc(c)}"/>`).join('') + tail);
 }
 
-const REGION = 'x="-60%" y="-60%" width="220%" height="220%"';
-function effects(p, defs) {
+/** How far an element's effects reach beyond its own outline. */
+function effectReach(p) {
+  let pad = p.blur > 0.05 ? p.blur * 3 : 0;
+  if (p.glow) pad += 3 * (parseFloat(p.glow) || 0);
+  if (p.shadow) { const [dx, dy, sd] = String(p.shadow).split(/\s+/).map((v) => Math.abs(parseFloat(v)) || 0); pad += Math.max(dx, dy) + 3 * sd; }
+  return pad;
+}
+
+function effects(p, defs, box) {
   let body = '', input = 'SourceGraphic';
   if (p.blur > 0.05) { body += `<feGaussianBlur in="${input}" stdDeviation="${num(p.blur)}" result="b"/>`; input = 'b'; }
   if (p.glow) {
     const [size, color] = String(p.glow).split(/\s+/);
-    body += `<feGaussianBlur in="${input}" stdDeviation="${num(Number(size))}" result="g0"/>`;
+    body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(size) || 0))}" result="g0"/>`;
     if (color) body += `<feFlood flood-color="${esc(color)}"/><feComposite in2="g0" operator="in" result="g0"/>`;
     body += `<feMerge result="g"><feMergeNode in="g0"/><feMergeNode in="g0"/><feMergeNode in="${input}"/></feMerge>`;
     input = 'g';
   }
   if (p.shadow) {
-    const [dx, dy, sd, color = '#0008'] = String(p.shadow).split(/\s+/);
-    body += `<feGaussianBlur in="${input}" stdDeviation="${num(Number(sd))}"/><feOffset dx="${num(Number(dx))}" dy="${num(Number(dy))}" result="s0"/><feFlood flood-color="${esc(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
+    const [dx, dy, sd, color = '#0008'] = String(p.shadow).split(/\s+/), v = (n) => num(parseFloat(n) || 0);
+    body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(sd) || 0))}"/><feOffset dx="${v(dx)}" dy="${v(dy)}" result="s0"/><feFlood flood-color="${esc(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
   }
-  return body ? ` filter="${defs.add(`<filter id="ID" ${REGION}>${body}</filter>`)}"` : '';
+  if (!body) return '';
+  return ` filter="${defs.add(`<filter id="ID" filterUnits="userSpaceOnUse" x="${num(box[0])}" y="${num(box[1])}" width="${num(box[2] - box[0])}" height="${num(box[3] - box[1])}">${body}</filter>`)}"`;
+}
+
+// Affine matrices [a b c d e f] and boxes [x0 y0 x1 y1], used to leave out anything off screen.
+const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+function place(x, y, rot, skew, sx, sy, px, py) {
+  const a = (rot * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), k = Math.tan((skew * Math.PI) / 180);
+  const m = [c * sx, s * sx, (c * k - s) * sy, (s * k + c) * sy, x, y];
+  return [m[0], m[1], m[2], m[3], x - m[0] * px - m[2] * py, y - m[1] * px - m[3] * py];
+}
+const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
+const union = (a, b) => (a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b);
+function mapBox(b, m) {
+  const xs = [], ys = [];
+  for (const x of [b[0], b[2]]) for (const y of [b[1], b[3]]) { xs.push(m[0] * x + m[2] * y + m[4]); ys.push(m[1] * x + m[3] * y + m[5]); }
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+// resvg panics, taking the whole process down, when a filtered element is several canvas widths
+// off screen (just outside is fine). Dropping everything that shows less than about a pixel
+// avoids that and saves time.
+function onScreen(box, m, canvas) {
+  const b = mapBox(box, m);
+  return Math.min(b[2], canvas[0]) - Math.max(b[0], 0) > 1.01 && Math.min(b[3], canvas[1]) - Math.max(b[1], 0) > 1.01;
+}
+
+function outline(type, p) {
+  const sw = p.stroke !== undefined || type === 'line' ? p.sw / 2 + 1 : 1;
+  if (type === 'circle') return grow([-p.r, -p.r, p.r, p.r], sw);
+  if (type === 'rect' || type === 'ellipse') return grow([-p.w / 2, -p.h / 2, p.w / 2, p.h / 2], sw);
+  if (type === 'text') {
+    const lines = wrapText(p.text, p), w = Math.max(...lines.map((l) => textWidth(l, p))), h = lines.length * p.size * 1.15;
+    const x = { l: 0, r: -w }[p.anchor] ?? -w / 2;
+    return grow([x, -h / 2, x + w, h / 2], p.size * 0.35 + sw);
+  }
+  const pts = type === 'line' ? p.pts : (typeof p.d === 'string' ? parsePath(p.d) : p.d.subs).flatMap((s) => [s.start, ...s.segs.flatMap((g) => [[g[0], g[1]], [g[2], g[3]], [g[4], g[5]]])]);
+  let b;
+  for (const [x, y] of pts) b = union(b, [x, y, x, y]);
+  return grow(b, sw);
 }
 
 const lengths = new Map();
-function trimDash(subs, key, trim) {
+function trimDash(subs, key, trim, dash) {
   let len = key && lengths.get(key);
   if (!len) { len = pathLength(subs); if (key) { if (lengths.size > 1000) lengths.clear(); lengths.set(key, len); } }
   const on = Math.min(1, Math.max(0, trim)) * len;
-  return ` stroke-dasharray="${num(on)} ${num(len + 10)}"`;
+  // A dashed line keeps its dashes while it draws: repeat the pattern up to the drawn length, then stop.
+  const pattern = String(dash ?? '').trim().split(/[\s,]+/).map(Number), cycle = pattern.reduce((a, b) => a + b, 0);
+  if (!dash || pattern.some((v) => !(v >= 0)) || !(cycle > 0) || on / cycle > 400) return ` stroke-dasharray="${num(on)} ${num(len + 10)}"`;
+  if (pattern.length % 2) pattern.push(...pattern);
+  const out = [];
+  for (let left = on, i = 0; left > 0; i++) { const v = Math.min(left, pattern[i % pattern.length]); out.push(v); left -= v; }
+  if (out.length % 2) out.push(len + 10); else out[out.length - 1] += len + 10;
+  return ` stroke-dasharray="${out.map(num).join(' ')}"`;
 }
 
 function style(p, defs, stroked) {
@@ -304,20 +415,22 @@ function shape(type, p, defs) {
     subs = typeof p.d === 'string' ? parsePath(p.d) : p.d.subs;
     d = toD(subs);
   }
-  const trim = p.trim < 1 ? trimDash(subs, d, p.trim) : '';
+  const trim = p.trim < 1 ? trimDash(subs, d, p.trim, p.dash) : '';
   return p.trim <= 0.0005 ? '' : `<path d="${d}"${style(p, defs, stroked)}${trim}/>`;
 }
 
 /** Text split into characters or words, each entering and leaving on its own beat. */
-function renderPieces(node, p, t, defs) {
-  const grow = p.size / node.size0, attrs = `${fontAttrs(p)} font-size="${num(p.size)}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}${style(p, defs)}`;
+function renderPieces(node, p, t, defs, m, canvas) {
+  const grow1 = p.size / node.size0, attrs = `${fontAttrs(p)} font-size="${num(p.size)}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}${style(p, defs)}`;
   return node.pieces.map((piece, i) => {
-    const q = { x: 0, y: 0, s: 1, rot: 0, o: 1, blur: 0, trim: 1 };
+    const q = { x: 0, y: 0, s: 1, sy: 1, rot: 0, o: 1, blur: 0, trim: 1 };
     if (!applyPresets(q, node.enter, node.exit, t, i * node.stagger) || q.o <= 0.001 || q.s < 1e-4) return '';
-    const x = piece.x * grow, y = piece.y * grow, cx = x + (piece.w * grow) / 2, cy = y - p.size * 0.35;
-    const still = !q.x && !q.y && q.s === 1 && !q.rot;
-    const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)})translate(${num(-cx)} ${num(-cy)})"`;
-    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs)}${attrs}>${esc(piece.text)}</text>`;
+    const x = piece.x * grow1, y = piece.y * grow1, cx = x + (piece.w * grow1) / 2, cy = y - p.size * 0.35;
+    const still = !q.x && !q.y && q.s === 1 && q.sy === 1 && !q.rot;
+    const box = grow([x, y - p.size, x + piece.w * grow1, y + p.size * 0.4], p.size * 0.3 + effectReach(q));
+    if (!onScreen(box, mul(m, place(cx + q.x, cy + q.y, q.rot, 0, q.s, q.s, cx, cy)), canvas)) return '';
+    const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)} ${num(q.s * q.sy)})translate(${num(-cx)} ${num(-cy)})"`;
+    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, box)}${attrs}>${esc(piece.text)}</text>`;
   }).join('');
 }
 
@@ -328,7 +441,7 @@ function findClippedText(scene) {
     if (node.type !== 'text') continue;
     let seen = 0, cut = 0, worst = 0;
     for (let i = 0; i < 24; i++) {
-      const t = (scene.dur * (i + 0.5)) / 24, { spec } = node, c = propsAt(scene.cam, t);
+      const t = (scene.dur * (i + 0.5)) / 24, { spec } = node, c = cameraAt(scene, t);
       if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) continue;
       const p = propsAt(node, t - (spec.at ?? 0));
       if (p.o < 0.6 || p.rot || c.rot) continue;
@@ -346,36 +459,49 @@ function findClippedText(scene) {
   return warnings;
 }
 
-function renderNode(node, t, defs, camera) {
+/** Returns { svg, box } with the box in the parent's coordinates, or null when nothing shows. */
+function renderNode(node, t, defs, parent, canvas, camera) {
   const { spec } = node;
-  if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return '';
-  let lt = t - (spec.at ?? 0);
-  if (spec.loop) lt = ((lt % spec.loop) + spec.loop) % spec.loop;
+  if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return null;
+  const lt = localTime(spec, t);
   const p = propsAt(node, lt);
-  if (!node.pieces && !applyPresets(p, node.enter, node.exit, lt)) return '';
+  if (!node.pieces && !applyPresets(p, node.enter, node.exit, lt)) return null;
   const sx = p.s * p.sx, sy = p.s * p.sy;
-  if (p.o <= 0.001 || Math.abs(sx) < 1e-4 || Math.abs(sy) < 1e-4) return '';
-  const inner = node.children ? node.children.map((c) => renderNode(c, lt, defs)).join('') : node.pieces ? renderPieces(node, p, lt, defs) : shape(node.type, p, defs);
-  if (!inner) return '';
+  if (p.o <= 0.001 || Math.abs(sx) < 1e-4 || Math.abs(sy) < 1e-4) return null;
+  const cam = camera?.(p.depth), own = place(p.x, p.y, p.rot, p.skew, sx, sy, p.px, p.py);
+  const local = cam ? mul(cam.m, own) : own, full = mul(parent, local);
+  let inner, box;
+  if (node.children) {
+    inner = '';
+    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas); if (r) { inner += r.svg; box = union(box, r.box); } }
+  } else {
+    box = outline(node.type, p);
+    if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
+    if (!onScreen(grow(box, effectReach(p)), full, canvas)) return null;
+    inner = node.pieces ? renderPieces(node, p, lt, defs, full, canvas) : shape(node.type, p, defs);
+  }
+  if (!inner) return null;
+  box = grow(box, effectReach(p));
+  if (!onScreen(box, full, canvas)) return null;
   let tf = `translate(${num(p.x)} ${num(p.y)})`;
   if (p.rot) tf += `rotate(${num(p.rot)})`;
   if (p.skew) tf += `skewX(${num(p.skew)})`;
   if (sx !== 1 || sy !== 1) tf += `scale(${num(sx)} ${num(sy)})`;
   if (p.px || p.py) tf += `translate(${num(-p.px)} ${num(-p.py)})`;
-  const cam = camera ? camera(p.depth) : '';
-  return `<g transform="${cam}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs)}>${inner}</g>`;
+  return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, box)}>${inner}</g>`, box: mapBox(box, local) };
 }
 
 function renderSvg(scene, t, scale = 1) {
-  const { W, H } = scene, defs = new Defs(), c = propsAt(scene.cam, t);
+  const { W, H } = scene, defs = new Defs(), c = cameraAt(scene, t);
   const still = c.x === W / 2 && c.y === H / 2 && c.s === 1 && !c.rot;
   // depth 0 is pinned to the screen (titles), 1 moves with the world, between is distant background.
   const camera = still ? undefined : (depth) => {
-    if (!depth) return '';
+    if (!depth) return undefined;
     const z = Math.max(0.01, 1 + (c.s - 1) * depth);
-    return `translate(${num(W / 2)} ${num(H / 2)})scale(${num(z)})${c.rot ? `rotate(${num(-c.rot)})` : ''}translate(${num(-W / 2 - (c.x - W / 2) * depth)} ${num(-H / 2 - (c.y - H / 2) * depth)})`;
+    const px = W / 2 + (c.x - W / 2) * depth, py = H / 2 + (c.y - H / 2) * depth;
+    return { m: place(W / 2, H / 2, -c.rot, 0, z, z, px, py), tf: `translate(${num(W / 2)} ${num(H / 2)})scale(${num(z)})${c.rot ? `rotate(${num(-c.rot)})` : ''}translate(${num(-px)} ${num(-py)})` };
   };
   const back = `<rect width="${W}" height="${H}" fill="${paint(scene.bgTrack(t), defs)}"/>`;
-  const body = scene.nodes.map((n) => renderNode(n, t, defs, camera)).join('');
+  const body = scene.nodes.map((n) => renderNode(n, t, defs, [scale, 0, 0, scale, 0, 0], [W * scale, H * scale], camera)?.svg ?? '').join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(W * scale)}" height="${Math.round(H * scale)}" viewBox="0 0 ${W} ${H}">${defs}${back}${body}</svg>`;
 }

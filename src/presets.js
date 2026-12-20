@@ -13,6 +13,8 @@ const FX = {
   zoom: (p, u) => { p.s *= 1 + 1.5 * (1 - out3(u)); p.o *= u; },
   spin: (p, u, dir) => { p.rot -= dir * 180 * (1 - out3(u)); p.s *= out3(u); },
   blur: (p, u) => { p.blur += 24 * (1 - u); p.o *= u; },
+  // Stretch up from the base: what a bar in a chart needs.
+  grow: (p, u) => { const e = out3(u); p.y += ((p.h || 0) / 2) * p.s * p.sy * (1 - e); p.sy *= e; },
   draw: (p, u) => { p.trim *= io(u); },
   type: (p, u) => { if (u <= 0) p.o = 0; },
 };
