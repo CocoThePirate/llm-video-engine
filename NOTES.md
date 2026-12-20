@@ -107,3 +107,34 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - Text in joined or right-to-left scripts is drawn correctly but cannot be animated letter by letter.
 - Built-in audio is simple synthesis. It was checked for level, timing and clipping, not judged by ear.
 - Only tested on Windows 11. The macOS and Linux font paths and RIFE downloads are untested.
+
+## Open issues
+
+As of iteration 71. None of these stops a normal video from rendering.
+
+**Text boxes (`box`)**
+- No note when the box itself runs off the frame, is cut by a `clip`, or overlaps another box only by its padding. Only the words are checked.
+- With `split` or `in:"type"`, the box has the wrong size while `size` or `ls` is animated: the letters are laid out once and scaled, the box is wrapped again at each size.
+- The box vanishes for a moment when `out` starts before the last letter has arrived, because only the first and last letters are asked.
+- With `split` and the entrances `spin`, `grow` or `draw`, the box appears and goes in a single frame.
+- Things that land: an empty text with a `box` still counts as having a size, and the rounded corners of a turned box are ignored, so both come to rest too high.
+- `trail` takes the colour of the letters, not of the box.
+- Joined scripts such as Arabic with `ls`: the box is too wide, because the spacing is counted but not drawn.
+- `rad` and angled `lin` colours look different on a box than on a `rect` of the same size.
+
+**Arrows (`arrow`)**
+- With a see-through `stroke` such as `#fff8`, the line and the head overlap in a brighter patch. Use a solid colour with `o` instead.
+- A head no longer than the line is wide cannot be seen, and there is no note about it.
+
+**Extreme zoom**
+- Things that fill the frame disappear at a total scale above about 72,000, because `isEmpty` in `src/scene.js` compares in the element's own units and not in pixels.
+
+**Scene guide**
+- Counters always use thousands commas, so a year shows as "2,022". Until there is a switch, write `"20{n}"` and count from 20 to 22.
+- It does not say plainly enough that a static value counts as a key at 0. Something that should wait and then move needs a second key with the old value at the moment it starts.
+
+**Not tested or measured**
+- The Claude Desktop app, macOS and Linux.
+- The audio, by ear.
+- The benchmarks since iteration 69.
+- The pictures of the last small-model trial (heart, recipe, bar race, night train). All four rendered without errors.

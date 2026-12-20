@@ -1,0 +1,14 @@
+{
+  "name": "llm-video-engine",
+  "description": "Claude writes a short keyframe scene, your computer renders it as a smooth 60 fps MP4. Local, no paid APIs.",
+  "owner": {
+    "name": "CocoThePirate"
+  },
+  "plugins": [
+    {
+      "name": "llm-video-engine",
+      "source": "./",
+      "description": "Claude writes a short keyframe scene, your computer renders it as a smooth 60 fps MP4. Local, no paid APIs."
+    }
+  ]
+}

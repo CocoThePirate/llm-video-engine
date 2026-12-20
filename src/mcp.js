@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { cleanStale, explainCrash, ROOT, run } from './pipeline.js';
+import { cleanStale, explainCrash, ROOT, run, VIDEOS } from './pipeline.js';
 
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const server = new McpServer({ name: 'llm-video-engine', version });
@@ -52,8 +52,8 @@ const tool = (fn) => (args, { signal, _meta, sendNotification }) => {
 
 function safeOutput(path) {
   if (!path) return undefined;
-  const full = isAbsolute(path) ? resolve(path) : resolve(ROOT, 'output', path);
-  const rel = relative(join(ROOT, 'output'), full);
+  const full = isAbsolute(path) ? resolve(path) : resolve(VIDEOS, path);
+  const rel = relative(VIDEOS, full);
   const ours = !rel.startsWith('..') && !isAbsolute(rel);
   if (!ours && existsSync(full)) throw new Error(`refusing to overwrite existing file: ${full}`);
   return full;
@@ -70,7 +70,7 @@ server.registerTool('create_video', {
   description: 'Render a sparse vector keyframe scene to a smooth MP4 locally. Returns the file path, render metrics and, if something looks wrong, notes: fix the scene and render again unless the effect is intended.',
   inputSchema: {
     scene,
-    output: z.string().optional().describe('Output .mp4 path. A bare file name is saved in the engine output folder and replaces a video of that name there; elsewhere existing files are refused.'),
+    output: z.string().optional().describe('Output .mp4 path. A bare file name is saved in the video folder of the engine and replaces a video of that name there; elsewhere existing files are refused.'),
     mode: z.enum(['vector', 'hybrid', 'rife']).optional().describe('vector (default): exact and fastest. hybrid: RIFE doubles the frame rate. rife: experimental, ghosts on large motion.'),
   },
 }, tool(({ scene: s, output, mode }, signal) => job('render', parse(s), { output: safeOutput(output), mode }, signal)));

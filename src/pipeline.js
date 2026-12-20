@@ -14,6 +14,8 @@ import { hardToRead } from './readable.js';
 const readingNotes = (scene, budget) => hardToRead(scene, budget).catch(() => []);
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// Where videos without a path of their own go. An installed plugin lives in a folder that updates replace, so there it is one in the project.
+export const VIDEOS = process.env.LVE_OUTPUT ? resolve(process.env.LVE_OUTPUT) : join(ROOT, 'output');
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
 const MIN_FREE_BYTES = 5e9, MAX_TEMP_BYTES = 20e9;
@@ -245,7 +247,7 @@ async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, 
 export async function createVideo(spec, { output, mode = 'vector', crf = 18, preset = 'medium', anchorFps = 2, workers } = {}) {
   const started = performance.now(), scene = compileScene(spec), notes = [...scene.warnings];
   if (!['vector', 'hybrid', 'rife'].includes(mode)) throw new Error(`unknown mode "${mode}"; use vector, hybrid or rife`);
-  const out = resolve(output || join(ROOT, 'output', `video-${Date.now()}.mp4`));
+  const out = resolve(output || join(VIDEOS, `video-${Date.now()}.mp4`));
   if (!out.toLowerCase().endsWith('.mp4')) throw new Error('output must end in .mp4');
   if (!(Number.isFinite(crf) && crf >= 0 && crf <= 51)) throw new Error('crf must be 0 to 51: 18 looks like the original, higher numbers make smaller files');
   await prepare(out);

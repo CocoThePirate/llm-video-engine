@@ -10,7 +10,24 @@ A typical 5-8 second clip is a few hundred tokens of JSON and renders in 1-3 sec
 
 You need [Node.js](https://nodejs.org) 22 or newer and [ffmpeg](https://ffmpeg.org) on your PATH.
 
+### As a Claude Code plugin
+
+The shortest way. Type these in Claude Code:
+
 ```
+/plugin marketplace add CocoThePirate/llm-video-engine
+/plugin install llm-video-engine@llm-video-engine
+```
+
+Then restart Claude Code and ask for a video. Videos are saved in a folder `llm-videos` in your project, unless you name another place.
+
+### From source
+
+Needed for Claude Desktop, the command line and the `hybrid` and `rife` modes:
+
+```
+git clone https://github.com/CocoThePirate/llm-video-engine
+cd llm-video-engine
 npm install
 npm test
 ```
@@ -21,7 +38,7 @@ Optional, about 430 MB, only needed for `hybrid` and `rife` modes:
 npm run install-rife
 ```
 
-## Use it from Claude
+## Use it from Claude (from source)
 
 ### Claude Code
 
@@ -97,9 +114,14 @@ If RIFE is missing or fails, the engine uses vector mode and says so in `notes`.
 
 Vector mode streams frames straight to ffmpeg and writes no image files. RIFE modes use a temporary folder in `interpolated/` that is deleted after each render, even on failure. Scenes whose images could need more than 20 GB (for example over 80 s at 720p60, or 9 s at 4K60) use vector mode instead. The engine refuses to render with less than 5 GB free.
 
+## Known problems
+
+The open ones are listed at the end of [NOTES.md](NOTES.md#open-issues). It has only been tested on Windows 11.
+
 ## Layout
 
 - `src/scene.js` scene validation and drawing, `tween.js` easing and keyframes, `path.js` shapes and morphing, `presets.js`, `physics.js`, `fonts.js`, `colors.js`, `glow.js`, `audio.js`
 - `src/readable.js` finds text that cannot be read, `raster.js` parallel rendering, `pipeline.js` video output, `mcp.js` and `cli.js` entry points
 - `examples/` finished scenes to copy from: bar charts (upright and lying), a pie chart, a history of flight in four scenes, a vertical quiz, a sorting algorithm, an erupting volcano, a line chart, a flow chart with arrows, a phone chat with bubbles that fit their text, a rain explainer, a planet tour, a weather report, a rocket launch and a vending machine (cut-off windows, things that land)
+- `.claude-plugin/` the plugin, `.claude/skills/` its skill
 - `benchmarks/` test scenes and timing history, `scripts/` benchmark, report, fuzzer (`npm run fuzz -- 60 1`: seconds, seed) and RIFE installer

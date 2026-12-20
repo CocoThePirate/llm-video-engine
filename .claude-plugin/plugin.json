@@ -1,0 +1,28 @@
+{
+  "name": "llm-video-engine",
+  "description": "Claude writes a short keyframe scene, your computer renders it as a smooth 60 fps MP4. Local, no paid APIs.",
+  "author": {
+    "name": "CocoThePirate"
+  },
+  "repository": "https://github.com/CocoThePirate/llm-video-engine",
+  "keywords": [
+    "video",
+    "animation",
+    "motion-graphics",
+    "mcp"
+  ],
+  "skills": [
+    "./.claude/skills/"
+  ],
+  "mcpServers": {
+    "llm-video-engine": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/src/mcp.js"
+      ],
+      "env": {
+        "LVE_OUTPUT": "${CLAUDE_PROJECT_DIR}/llm-videos"
+      }
+    }
+  }
+}
