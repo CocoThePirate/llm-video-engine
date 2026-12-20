@@ -23,7 +23,7 @@ const pick = (a) => a[Math.floor(rnd() * a.length)], between = (a, b) => Math.ro
 const junk = [null, true, -1, 0, 1e9, -1e9, 0.0001, '', 'x', '#f00', 'lin', 'lin 90', 'lin x #f00 #00f', 'pop', 'pop 1 0', 'grow 0', [], [1], [1, 2], [[1, 2]], [null], {}, { a: 1 }, 'M0 0', 'star 0 0', 'circle -5', '{n}', '1 2 3 #000', '__proto__'];
 const props = 'x y s o rot spin fill stroke sw glow shadow blur trim dash cap in out fall rep along p n k osc at loop show depth d pts text size font weight wrap split stagger anchor el ref r w h cr id cam follow bg mblur'.split(' ');
 const colour = () => pick(['#f80', '#123456', '#0f08', 'none', 'lin 90 #f00 #00f', 'rad #fff #000', 'rgba(10, 20, 30, 0.5)', 'rad #ff0 none', 'lin 0 #f00 none #00f', 'hsl(120deg 100% 40% / 50%)']);
-const preset = () => `${pick('fade pop rise drop left right zoom spin blur grow draw type'.split(' '))} ${between(0, 3)} ${between(0, 1.5)}`;
+const preset = () => `${pick('fade pop rise drop left right zoom spin blur grow draw type'.split(' '))} ${between(0, 3)} ${between(0, 1.5)}${rnd() < 0.3 ? ` ${pick('lin in out io in3 out3 expo back bounce elastic hold'.split(' '))}` : ''}`;
 // Values that usually make sense, so most scenes get as far as drawing.
 const sensible = {
   x: () => between(-5000, 5000), y: () => between(-5000, 5000), s: () => (rnd() < 0.2 ? between(-90, 90) : between(-3, 8)), sx: () => between(-2, 3), sy: () => between(-2, 3), rot: () => between(-720, 720), skew: () => between(-80, 80), px: () => between(-300, 300), o: () => between(0, 1),

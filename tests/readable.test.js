@@ -3,7 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { compileScene } from '../src/scene.js';
-import { hardToRead } from '../src/readable.js';
+import { hardToRead as judge } from '../src/readable.js';
+
+// What is found must not depend on how busy the computer is; only the test about time gives a limit of its own.
+const hardToRead = (scene, budget = 60_000) => judge(scene, budget);
 
 const read = (el, top) => hardToRead(compileScene({ dur: 4, size: [640, 360], bg: '#123', el: [el].flat(), ...top }));
 const T = { t: 'text', id: 'words', text: 'Read this', size: 60, x: 320, y: 180 }, cover = { t: 'rect', x: 250, y: 180, w: 200, h: 90, fill: '#f35' };

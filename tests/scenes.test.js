@@ -3,8 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Resvg } from '@resvg/resvg-js';
 import { compileScene } from '../src/scene.js';
-import { hardToRead } from '../src/readable.js';
+import { hardToRead as judge } from '../src/readable.js';
 import { previewTimes } from '../src/pipeline.js';
+
+// What is found must not depend on how busy the computer is; only the test about time gives a limit of its own.
+const hardToRead = (scene, budget = 60_000) => judge(scene, budget);
 
 const size = [640, 360], make = (scenes, top) => compileScene({ size, scenes, ...top });
 const pixel = async (scene, t, x, y) => { const px = new Resvg(scene.svgAt(t), { font: { loadSystemFonts: false } }).render().pixels; await new Promise((r) => setImmediate(r)); return [...px.slice((y * 640 + x) * 4, (y * 640 + x) * 4 + 3)]; };

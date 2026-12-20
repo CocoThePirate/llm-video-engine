@@ -1,3 +1,5 @@
+import { PRESETS } from '../src/presets.js';
+import { EASES } from '../src/tween.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pointAt } from '../src/path.js';
@@ -5,6 +7,18 @@ import { compileScene } from '../src/scene.js';
 
 const svg = (el, t, top) => compileScene({ dur: 4, el: [el], ...top }).svgAt(t);
 const dot = { id: 'd', t: 'circle', r: 5 };
+
+test('a preset can be given an ease, so a drawn line keeps pace with what moves along it', () => {
+  const at = (el, t) => compileScene({ dur: 5, el: [el] }).svgAt(t), line = { t: 'line', pts: [[100, 500], [400, 200], [1100, 600]], stroke: '#fff', sw: 6, dash: '16 10' };
+  for (const t of [1, 2, 3]) {
+    assert.equal(at({ ...line, in: 'draw 0 4 lin' }, t), at({ ...line, trim: t / 4 }, t));
+    assert.equal(at({ ...line, in: 'draw 0 4' }, t), at({ ...line, in: 'draw 0 4 io' }, t));
+    assert.equal(at({ t: 'rect', w: 50, h: 50, in: 'rise 0 4' }, t), at({ t: 'rect', w: 50, h: 50, in: 'rise 0 4 out3' }, t));
+  }
+  // Eases that overshoot or stand still must not give opacities, blurs or sizes that cannot be drawn.
+  for (const name of PRESETS) for (const ease of Object.keys(EASES)) for (const t of [0.1, 0.5, 1.3, 2.9, 3.5]) assert.doesNotMatch(at({ t: 'rect', x: 300, y: 300, w: 80, h: 80, stroke: '#fff', in: `${name} 0 2 ${ease}`, out: `${name} 2.5 2 ${ease}` }, t), /NaN|Infinity|(opacity|stdDeviation)="-/, `${name} ${ease} ${t}`);
+  assert.throws(() => at({ t: 'rect', w: 5, h: 5, in: 'pop 0 1 quick' }, 1), /may end with an ease/);
+});
 
 test('rep: spacing, delay, grid and repeatable scatter', () => {
   const row = svg({ ...dot, rep: { n: 4, x: 100 } }, 0);
