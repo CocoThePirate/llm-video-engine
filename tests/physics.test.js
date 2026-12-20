@@ -67,6 +67,16 @@ test('a trail follows what is thrown, from its start until it has left the pictu
   for (const el of [{ t: 'text', text: 'x' }, { t: 'line', pts: [[0, 0], [20, 0]], stroke: '#0f0' }, { t: 'path', d: 'star 5 20 9', fill: 'lin 90 #f00 #00f' }, { t: 'group', el: [{ t: 'rect', w: 9, h: 9 }] }]) {
     const svg = compileScene({ dur: 3, cam: { x: 700, s: 1.2 }, el: [{ t: 'group', glow: '10 #fff', o: 0.8, el: [{ x: 500, y: 300, ...el, fly: { speed: 300, trail: 0.2 } }] }] }).svgAt(0.5); assert.match(svg, /Z" fill="#[0-9a-f]+" opacity="0\.5"/, el.t); assert.doesNotMatch(svg, /NaN|undefined/);
   }
+  // Beside fly or inside it, and on anything else that moves: by keys, along a path, falling.
+  assert.equal(at({ trail: 0.2 }, 1), at({}, 1, { trail: 0.2 }));
+  const moving = (el, t) => compileScene({ dur: 6, el: [{ t: 'circle', r: 10, fill: '#f80', trail: 0.5, ...el }] }).svgAt(t), xs = (svg) => tail(svg).map(({ x }) => [Math.min(...x), Math.max(...x)].map(Math.round));
+  assert.deepEqual(xs(moving({ y: 300, k: { 0: { x: 100 }, 2: { x: 900, e: 'lin' } } }, 1)), [[300, 500]]);
+  assert.deepEqual(xs(moving({ y: 300, k: { 0: { x: 100 }, 2: { x: 900, e: 'lin' } } }, 2.25)), [[800, 900]], 'it catches up once the element stands');
+  assert.deepEqual(xs(moving({ y: 300, k: { 0: { x: 100 }, 2: { x: 900, e: 'lin' } } }, 4)), []); assert.deepEqual(xs(moving({ x: 300, y: 300, spin: 90 }, 1)), [], 'nothing behind what stands still');
+  assert.deepEqual(xs(moving({ y: 300, at: 1, k: { 0: { x: 100 }, 2: { x: 900, e: 'lin' } } }, 0.9)), []);
+  assert.equal(xs(moving({ x: 400, y: 100, fall: { floor: 600 } }, 0.4)).length, 1); assert.equal(xs(moving({ along: 'M100 100H900', k: { 0: { p: 0 }, 2: { p: 1 } } }, 1)).length, 1);
+  assert.deepEqual(tail(compileScene({ dur: 3, el: [{ t: 'line', pts: [[0, 0], [-200, 100]], stroke: '#f80', sw: 6, trail: 0.2, y: 300, k: { 0: { x: 300 }, 2: { x: 900, e: 'lin' } } }] }).svgAt(1)).map(({ y }) => Math.max(...y) - Math.min(...y)), [6], 'as thick as the line, not as its box');
+  for (const trail of [-1, 3, 'long']) assert.throws(() => at({ trail }, 0), /trail is the length|must be a number/);
   for (const trail of [-1, 3, 'long']) assert.throws(() => at({}, 0, { trail }), /trail is the length|needs numbers/);
 });
 

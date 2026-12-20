@@ -7,7 +7,7 @@ import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, parseFly, planFall, planFly } from './physics.js';
 import { checkAudio } from './audio.js';
 
-export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'cap', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'fly', 'rep', 'along', 'p', 'turn', 'spin'];
+export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'cap', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'fly', 'rep', 'along', 'p', 'turn', 'spin', 'trail'];
 export const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
@@ -19,9 +19,9 @@ export const TYPES = {
   use: ['ref'],
 };
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
-const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'fly', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
+const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'fly', 'rep', 'along', 'turn', 'trail', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
-const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left']);
+const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left', 'trail']);
 const TOP = ['scenes', 'size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 // `work` is all pixels of the video: two minutes of 4K at 120 fps, which still ends well before the time limit.
 export const LIMITS = { dur: 300, pixels: 3840 * 2160, fps: 120, shapes: 5000, work: 3840 * 2160 * 120 * 120 };
@@ -189,8 +189,11 @@ function compileElement(spec, where, ctx) {
   const uses = (p) => spec[p] !== undefined || !!tracks[p] || node.osc.some(([o]) => o === p);
   // Reading an element's size needs valid values throughout, and a sane number of shapes.
   const ready = !problems.length && node.weight <= LIMITS.shapes;
+  if (spec.trail < 0 || spec.trail > 2) problems.push(`${name}.trail is the length of its tail in seconds, 0 to 2, e.g. 0.2`);
+  node.trail = spec.trail;
   if (spec.fly !== undefined) {
     node.fly = parseFly(spec.fly, name, problems);
+    node.trail ??= node.fly?.trail;
     if (spec.fall !== undefined || spec.along !== undefined) problems.push(`${name}: use only one of fly, fall and along`);
     if (node.fly) node.flight = planFly(node.fly);
   }
@@ -1020,20 +1023,24 @@ function audit(scene) {
   return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more`] : out;
 }
 
-/** The tail of something thrown: where it was during the last moments, narrowing to a point. */
+/** The tail of something that moves: where it was during the last moments, narrowing to a point. */
 function tailOf(node, t, parent, canvas, camera, colours, lead, pad) {
-  const { spec, fly } = node;
+  const { spec } = node;
   if (isWaiting(node, t, lead)) return null;
-  const lt = localTime(spec, t, lead), p = propsAt(node, lt, lead), length = Math.min(fly.trail, lt);
+  const lt = localTime(spec, t, lead), p = propsAt(node, lt, lead), length = Math.min(node.trail, lt);
   if (length < 1e-3 || !applyPresets(p, node.enter, node.exit, lt) || p.o <= 0.01) return null;
-  const size = bounds(node, p, [1, 0, 0, 1, 0, 0]), thick = size && Math.max(0.5, (Math.min(size[2] - size[0], size[3] - size[1]) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy)));
+  const size = bounds(node, p, [1, 0, 0, 1, 0, 0]), thick = size && Math.max(0.5, ((node.type === 'line' ? p.sw : Math.min(size[2] - size[0], size[3] - size[1])) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy)));
   if (!size) return null;
-  const now = node.flight(lt), left = [], right = [];
-  for (let i = 0; i < 8; i++) {
-    const f = node.flight(lt - (length * i) / 8), a = (f.angle * Math.PI) / 180, w = thick * (1 - i / 8), x = p.x + p.px + f.x - now.x, y = p.y + p.py + f.y - now.y;
-    left.push([x - Math.sin(a) * w, y + Math.cos(a) * w]); right.unshift([x + Math.sin(a) * w, y - Math.cos(a) * w]);
+  const way = Array.from({ length: 9 }, (_, i) => propsAt(node, lt - (length * i) / 8, lead)), [now] = way, left = [], right = [];
+  const line = way.map((q) => [p.x + p.px + q.x - now.x, p.y + p.py + q.y - now.y]);
+  if (line.some(([x, y]) => !(Math.abs(x) < FAR && Math.abs(y) < FAR))) return null;
+  for (let i = 0, nx = 0, ny = 0; i < 8; i++) {
+    const [x, y] = line[i], [ax, ay] = line[Math.max(0, i - 1)], [bx, by] = line[i + 1], d = Math.hypot(ax - bx, ay - by), w = thick * (1 - i / 8);
+    if (d > 0.01) [nx, ny] = [(by - ay) / d, (ax - bx) / d]; // where it stood still, the last direction goes on
+    left.push([x + nx * w, y + ny * w]); right.unshift([x - nx * w, y - ny * w]);
   }
-  const end = node.flight(lt - length), pts = [...left, [p.x + p.px + end.x - now.x, p.y + p.py + end.y - now.y], ...right], cam = camera?.(p.depth), m = cam?.m ?? [1, 0, 0, 1, 0, 0];
+  if (line.every(([x, y]) => Math.hypot(x - line[0][0], y - line[0][1]) < 0.5)) return null;
+  const pts = [...left, line[8], ...right], cam = camera?.(p.depth), m = cam?.m ?? [1, 0, 0, 1, 0, 0];
   const box = pts.reduce((b, [x, y]) => union(b, [x, y, x, y]), undefined);
   if (!onScreen(box, mul(parent, m), canvas, pad)) return null;
   const paints = [p.fill, p.stroke, colours.fill, colours.stroke].find((c) => c !== undefined && !/^\s*none\s*$/i.test(c)) ?? '#fff';
@@ -1048,7 +1055,7 @@ function isWaiting({ spec, thrown }, t, lead) {
 
 /** Returns { svg, box } with the box in the parent's coordinates, or null when nothing shows. */
 function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 0, pad = 0) {
-  const body = renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad), tail = node.fly?.trail ? tailOf(node, t, parent, canvas, camera, colours, lead, pad) : null;
+  const body = renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad), tail = node.trail ? tailOf(node, t, parent, canvas, camera, colours, lead, pad) : null;
   return body && tail ? { svg: tail.svg + body.svg, box: union(tail.box, body.box) } : body ?? tail;
 }
 function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad) {
