@@ -68,7 +68,7 @@ for (let id = only ?? 0; only === undefined ? Date.now() < end : id === only; id
     for (const t of [0, c.dur * 0.37, c.dur]) {
       const svg = c.svgAt(t, 0.1), bad = /NaN|undefined|Infinity|\[object|null/.exec(svg);
       if (bad) { fault(`"${bad[0]}" in the SVG`); break; }
-      if (svg.length < 400_000) for (const s of new Set([svg, lightGlows(svg)])) new Resvg(s, { font: { loadSystemFonts: false } }).render();
+      if (svg.length < 400_000) for (const s of new Set([svg, lightGlows(svg, 0.8)])) new Resvg(s, { font: { loadSystemFonts: false } }).render();
     }
     drawn++;
   } catch (err) { if (err instanceof SceneError) rejected++; else fault(String(err.message).slice(0, 120)); }

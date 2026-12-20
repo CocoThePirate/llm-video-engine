@@ -2,7 +2,7 @@
 import { makeTrack, paintParts, parseColor, toHex, EASES } from './tween.js';
 import { NAMED } from './colors.js';
 import { parsePath, pathLength, pointAt, toD } from './path.js';
-import { esc, fontAttrs, FONTS, joinedScript, layoutPieces, textWidth, wrapText } from './fonts.js';
+import { esc, FONTS, joinedScript, layoutPieces, textRuns, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
 import { checkAudio } from './audio.js';
@@ -569,6 +569,12 @@ function asPath(type, p) {
   return `M${num(c - x)} ${num(-y)}H${num(x - c)}${arc(x, c - y)}V${num(y - c)}${arc(x - c, y)}H${num(c - x)}${arc(-x, y - c)}V${num(c - y)}${arc(c - x, -y)}Z`;
 }
 
+const textSize = (p) => ` font-size="${num(p.size)}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}`;
+/** Runs in different fonts, one after the other from x. `look` is their shared fill and stroke. */
+function drawRuns(runs, p, x, y, look) {
+  return runs.map((r) => { const at = x; x += textWidth(r.text, p); return `<text xml:space="preserve" x="${num(at)}" y="${num(y)}"${r.attrs}${textSize(p)}${look}>${esc(r.text)}</text>`; }).join('');
+}
+
 function shape(type, p, defs) {
   if (p.trim < 1 && p.stroke !== undefined && ['circle', 'ellipse', 'rect'].includes(type)) {
     const d = asPath(type, p);
@@ -585,8 +591,12 @@ function shape(type, p, defs) {
     const lines = wrapText(p.text, p), lh = p.size * 1.15;
     // The baseline offset centres capitals on (x, y), so text aligns with shapes at the same y.
     const y0 = p.size * 0.35 - ((lines.length - 1) * lh) / 2;
-    const attrs = `${fontAttrs(p)} font-size="${num(p.size)}" text-anchor="${anchor}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}${style(p, defs)}`;
-    return lines.map((line, i) => `<text xml:space="preserve" y="${num(y0 + i * lh)}"${attrs}>${esc(line)}</text>`).join('');
+    return lines.map((line, i) => {
+      const runs = textRuns(line, p), y = y0 + i * lh;
+      if (runs.length === 1) return `<text xml:space="preserve" y="${num(y)}"${runs[0].attrs} text-anchor="${anchor}"${textSize(p)}${style(p, defs)}>${esc(line)}</text>`;
+      const w = textWidth(line, p), x = { l: 0, r: -w }[p.anchor] ?? -w / 2, box = [x, y - p.size * 1.07, x + w, y + p.size * 0.26];
+      return drawRuns(runs, p, x, y, style(p, defs, false, box, box));
+    }).join('');
   }
   // path and line
   const stroked = type === 'line' ? p.fill === undefined : p.stroke !== undefined && p.fill === undefined;
@@ -617,10 +627,10 @@ function shape(type, p, defs) {
 
 /** Text split into characters or words, each entering and leaving on its own beat. */
 function renderPieces(node, p, t, defs, m, canvas, pad) {
-  const grow1 = p.size / node.size0, font = `${fontAttrs(p)} font-size="${num(p.size)}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}`, rows = new Map();
+  const grow1 = p.size / node.size0, rows = new Map();
   // A gradient spans its whole line, as it does on text that is not split, instead of starting again on every letter.
   for (const { x, y, w } of node.pieces) { const r = rows.get(y); rows.set(y, r ? [Math.min(r[0], x), Math.max(r[1], x + w)] : [x, x + w]); }
-  for (const [y, [from, to]] of rows) { const box = [from * grow1, y * grow1 - p.size * 1.07, to * grow1, y * grow1 + p.size * 0.26]; rows.set(y, font + style(p, defs, false, box, box)); }
+  for (const [y, [from, to]] of rows) { const box = [from * grow1, y * grow1 - p.size * 1.07, to * grow1, y * grow1 + p.size * 0.26]; rows.set(y, style(p, defs, false, box, box)); }
   return node.pieces.map((piece, i) => {
     const q = { x: 0, y: 0, s: 1, sy: 1, rot: 0, o: 1, blur: 0, trim: 1 };
     if (!applyPresets(q, node.enter, node.exit, t, i * node.stagger) || q.o <= 0.001 || q.s < 1e-4) return '';
@@ -630,7 +640,9 @@ function renderPieces(node, p, t, defs, m, canvas, pad) {
     const full = mul(m, place(cx + q.x, cy + q.y, q.rot, 0, q.s, q.s * q.sy, cx, cy));
     if (!onScreen(box, full, canvas, pad)) return '';
     const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)} ${num(q.s * q.sy)})translate(${num(-cx)} ${num(-cy)})"`;
-    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q), pad))}${rows.get(piece.y)}>${esc(piece.text)}</text>`;
+    const runs = textRuns(piece.text, p), look = `${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q), pad))}`;
+    if (runs.length > 1) return `<g${look}>${drawRuns(runs, p, x, y, rows.get(piece.y))}</g>`;
+    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${look}${runs[0].attrs}${textSize(p)}${rows.get(piece.y)}>${esc(piece.text)}</text>`;
   }).join('');
 }
 

@@ -33,6 +33,24 @@ test('wide glows look the same on every kind of element', () => {
   ]) compare(scene(el, { defs: { lamp: [{ t: 'circle', r: 20 }, { t: 'rect', w: 8, h: 60, y: 40 }] } }).svgAt(1), JSON.stringify(el).slice(0, 120));
 });
 
+test('copies share one picture of their glow', () => {
+  const svg = scene({ t: 'circle', r: 60, fill: '#fff', glow: '12 #f80', rep: { n: 120, jit: [300, 170] } }).svgAt(1), fast = lightGlows(svg);
+  assert.equal(fast.split('<image').length - 1, 1);
+  assert.equal(fast.split('<use').length - 1, 240);
+  assert.ok(fast.length < 200_000, `${fast.length} characters`);
+  compare(svg, '120 copies', 60, 0.005); // the small differences at the edges of 120 overlapping circles add up
+});
+
+test('small images and very many large glows use the filter, which is faster or lighter there', () => {
+  const dots = (r, n) => compileScene({ dur: 2, el: [{ t: 'circle', r, x: 640, y: 360, glow: '10 #f80', rep: { n, jit: [600, 300] } }] });
+  const small = dots(40, 3).svgAt(1, 0.25);
+  assert.equal(lightGlows(small), small);
+  const many = lightGlows(dots(630, 120).svgAt(1)), copies = (many.split('<use').length - 1) / 2, [, w, h] = /<svg[^>]*>.*?<image[^>]* width="([\d.]+)" height="([\d.]+)"/.exec(many);
+  assert.ok(copies > 0 && copies < 120, `${copies} copies`);
+  assert.ok(copies * 2 * 4 * w * h * 0.36 <= 66e6, `${copies} copies of ${w}x${h}`);
+  assert.ok(many.includes('filter="url('), 'the rest keep their filter');
+});
+
 test('a skewed wide glow stays close', () => {
   // resvg blurs along the skewed axes only roughly, so the two differ a little, however finely the small picture is drawn.
   compare(scene({ t: 'rect', w: 40, h: 20, s: 5, rot: 25, skew: 10, glow: '9 #f0f' }).svgAt(1), 'skewed', 12, 0.05);

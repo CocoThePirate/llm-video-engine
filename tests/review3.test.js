@@ -77,11 +77,36 @@ test('a gradient runs across split text as it does across whole text', () => {
 
 test('characters missing from a font look the same with and without other text beside them', () => {
   for (const font of ['serif', 'display']) for (const text of ['Wi\u2011Fi', '\u2153 cup', 'a \u2192 b']) {
-    const own = { t: 'text', text, font, size: 60, x: 160, y: 60 }, alone = make(own).svgAt(0), beside = make([own, { t: 'text', text: 'plain', size: 20, x: 160, y: 160 }]).svgAt(0);
+    const own = { t: 'text', text, font, size: 60, x: 160, y: 60 }, alone = make(own).svgAt(0), beside = make([own, { t: 'text', text: 'plain', size: 20, weight: 700, x: 160, y: 160 }]).svgAt(0);
     const a = draw(alone), b = draw(beside);
     outlineText(beside); const c = draw(outlineText(beside));
     for (const [name, q] of [['beside', b], ['outlined', c]]) { let off = 0; for (let i = 0; i < 320 * 110 * 4; i++) if (Math.abs(a.pixels[i] - q.pixels[i]) > 60) off++; assert.ok(off < 5, `${font} ${text} ${name}: ${off} values differ`); }
   }
+});
+
+test('a character the font lacks does not change the font of the line', { skip: process.platform !== 'win32' }, async () => {
+  const styles = [{}, { weight: 700 }, { weight: 600 }, { italic: true }, { font: 'serif' }, { font: 'serif', weight: 700 }, { font: 'mono' }, { font: 'display' }], size = [600, 110];
+  for (const st of styles) for (const word of ['Ham', '10']) {
+    const shot = async (text, more) => { await new Promise((r) => setImmediate(r)); return draw(make({ t: 'text', x: 10, y: 50, size: 60, anchor: 'l', text, ...st, ...more }, { size }).svgAt(2)).pixels; };
+    const plain = await shot(word);
+    for (const c of ['★', '→', '✓', '⅓', '\u2011', '₂', '☀', '▶', '♥', '🎉', '日本', 'Ж', 'é']) for (const more of [{}, { split: 'word', in: 'fade 0 0.2' }]) {
+      const both = await shot(`${word} ${c}`, more);
+      let off = 0;
+      for (let y = 0; y < 110; y++) for (let x = 0; x < (word === '10' ? 60 : 110); x++) { const i = (y * 600 + x) * 4; if (Math.abs(plain[i] - both[i]) > 80) off++; }
+      assert.ok(off < 30, `"${word} ${c}" in ${JSON.stringify({ ...st, ...more })}: ${off} pixels of "${word}" changed`);
+    }
+  }
+});
+
+test('mixed lines keep their place, order and gradient', () => {
+  const text = { t: 'text', text: '★ Top pick ✓', weight: 700, size: 40, x: 160, y: 90 }, [l, , r] = lit(text, 0);
+  near([(l + r) / 2], [160], 3, 'centred');
+  near([lit({ ...text, anchor: 'l', x: 20 }, 0)[0]], [21], 4, 'left'); near([lit({ ...text, anchor: 'r', x: 300 }, 0)[2]], [299], 4, 'right');
+  const svg = make({ ...text, fill: 'lin 0 #f00 #00f' }).svgAt(0);
+  assert.deepEqual([...svg.matchAll(/<text[^>]*>([^<]*)/g)].map((m) => m[1]), ['★ ', 'Top pick ', '✓']);
+  assert.equal(new Set(svg.match(/fill="url[^"]*"/g)).size, 1, 'one gradient for the whole line');
+  const xs = [...svg.matchAll(/<text[^>]* x="([-\d.]+)"/g)].map((m) => Number(m[1]));
+  assert.ok(xs[0] < xs[1] - 20 && xs[1] < xs[2] - 100, `in order: ${xs}`);
 });
 
 test('numbers are typed like text, and effects that cannot work are reported', () => {

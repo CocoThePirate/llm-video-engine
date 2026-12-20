@@ -1,5 +1,5 @@
 // Fonts and text measurement, shared by the renderer and the layout code.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 
@@ -100,6 +100,59 @@ export const FONTS = {
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 export const fontAttrs = (p) => ` font-family="${esc(Object.hasOwn(FONTS, p.font ?? 'sans') ? FONTS[p.font ?? 'sans'] : p.font)}" font-weight="${Math.round(p.weight / 100) * 100}"${p.italic ? ' font-style="italic"' : ''}`;
 
+/** The characters in a font file, from its cmap table. */
+function readCharacters(b) {
+  const out = new Set(), u16 = (i) => b.readUInt16BE(i), u32 = (i) => b.readUInt32BE(i);
+  let at = 0;
+  for (let i = 0, p = 12; i < u16(4); i++, p += 16) if (b.toString('latin1', p, p + 4) === 'cmap') at = u32(p + 8);
+  for (let i = 0; i < u16(at + 2); i++) {
+    const platform = u16(at + 4 + 8 * i), encoding = u16(at + 6 + 8 * i), t = at + u32(at + 8 + 8 * i);
+    if (platform !== 0 && !(platform === 3 && (encoding === 1 || encoding === 10))) continue;
+    if (u16(t) === 12) {
+      for (let g = 0, p = t + 16; g < u32(t + 12); g++, p += 12) for (let c = u32(p); c <= u32(p + 4); c++) if (u32(p + 8) + c - u32(p)) out.add(c);
+    } else if (u16(t) === 4) {
+      const n = u16(t + 6);
+      for (let s = 0; s < n; s += 2) {
+        const start = u16(t + 16 + n + s), delta = u16(t + 16 + 2 * n + s), slot = t + 16 + 3 * n + s, offset = u16(slot);
+        for (let c = start; c <= u16(t + 14 + s) && c < 0xffff; c++) { const g = offset ? u16(slot + offset + 2 * (c - start)) : c; if ((offset ? g : 1) && (g + delta) & 0xffff) out.add(c); }
+      }
+    }
+  }
+  return out;
+}
+const characters = new Map();
+/** What the face chosen by p contains, or undefined where its file is not known. */
+function charactersOf(p) {
+  if (process.platform !== 'win32') return undefined;
+  const family = FONTS[p.font ?? 'sans'] ?? '', face = FACES.find(([name]) => name.test(family)), file = face && join(WIN, face[1](Math.round(p.weight / 100) * 100, p.italic ? 1 : 0));
+  if (file && !characters.has(file)) { let set; try { set = readCharacters(readFileSync(file)); } catch { /* drawn the old way */ } characters.set(file, set); }
+  return characters.get(file);
+}
+
+const runCache = new Map(), INVISIBLE = /^[\u200b-\u200d\ufe0e\ufe0f]$/;
+/**
+ * Split a line where its font lacks characters. Drawn in one go, a single star or emoji can make resvg
+ * switch the whole line to another font, so a bold title would lose its weight.
+ */
+export function textRuns(text, p) {
+  const own = fontAttrs(p);
+  if (/^[\x00-\x7e]*$/.test(text) || joinedScript(text)) return [{ text, attrs: own }];
+  const key = `${own}|${text}`;
+  let runs = runCache.get(key);
+  if (!runs) {
+    const mine = charactersOf(p), sans = { ...p, font: 'sans' }, plain = charactersOf(sans);
+    const has = (set, g) => [...g].every((c) => set?.has(c.codePointAt(0)) || INVISIBLE.test(c));
+    runs = [];
+    for (const { segment: g } of mine ? graphemes.segment(text) : [{ segment: text }]) {
+      const last = runs.at(-1), attrs = !mine || has(mine, g) ? own : has(plain, g) ? fontAttrs(sans) : own, other = !!mine && !has(mine, g);
+      if (last && ((last.attrs === attrs && last.other === other) || !g.trim())) last.text += g; else runs.push({ text: g, attrs, other });
+    }
+    if (runCache.size > 2000) runCache.clear();
+    runCache.set(key, runs);
+  }
+  return runs;
+}
+
 // Measured at 100px and scaled. The main thread measures once and hands this table to the workers.
 let cache = new Map();
 export const exportMeasures = () => [...cache];
@@ -121,8 +174,8 @@ function rightEdge(text, attrs) {
 /** Advance width in pixels. The trailing bar makes spaces and side bearings count. */
 export function textWidth(text, p) {
   if (!text) return 0;
-  const attrs = fontAttrs(p);
-  return ((rightEdge(`${text}|`, attrs) - rightEdge('|', attrs)) * p.size) / 100 + [...text].length * p.ls;
+  const at100 = textRuns(text, p).reduce((sum, r) => sum + rightEdge(`${r.text}|`, r.attrs) - rightEdge('|', r.attrs), 0);
+  return (at100 * p.size) / 100 + [...text].length * p.ls;
 }
 
 // Japanese, Chinese, Thai, Lao and Khmer are written without spaces, so their words have to be found.
