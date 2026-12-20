@@ -38,9 +38,11 @@ test('clip: large and turned layers outside the picture do not crash the rendere
     { dur: 1, size: [300, 1920], el: [{ t: 'group', clip: 'circle 213.2', glow: '31 #0ff', el: [{ t: 'group', y: 955.9, s: 2.4, el: [{ t: 'path', d: 'star 5 120', y: 699.8, clip: 'circle 333.7', s: 5.5 }, { t: 'group', s: 3.7, el: [{ t: 'path', d: 'star 5 120' }] }] }] }] },
     { dur: 1, size: [2000, 100], el: [{ t: 'group', clip: 'rect 269.6 648.9 12.3', glow: '36.8 #0ff', s: 1.1, el: [{ t: 'group', y: -597.6, o: 0.6, el: [{ t: 'group', y: 709.1, clip: 'heart 150', glow: '29.3 #0ff', shadow: '8.2 -17.5 17.4 #0005', s: 5.6, el: [{ t: 'rect', w: 379.1, h: 155.3 }] }] }] }] },
     { dur: 1, size: [1920, 300], el: [{ t: 'group', o: 0.52, s: 5.58, rot: -15.95, glow: '20.58 #0ff', el: [{ t: 'group', x: 400, y: 360, shadow: '0 10 16 #0005', el: [{ t: 'rect', w: 340, h: 520 }, { t: 'group', x: -30, y: -50, clip: 'rect 220 340 14', el: [{ t: 'rect', w: 220, h: 340, fill: '#123' }] }] }] }] },
+    // Letters on their way in that cannot be seen, in their second drawing, when they are outlines.
+    { dur: 7, el: [{ t: 'group', s: 4.83, skew: -50.53, glow: '38.88 #0ff', el: [{ t: 'text', text: 'Big ideas', size: 130, x: 640, y: 300, split: 'char', in: 'rise 0' }] }] },
   ];
   const code = `import { compileScene } from ${JSON.stringify(new URL('../src/scene.js', import.meta.url).href)}; import { renderPng } from ${JSON.stringify(new URL('../src/raster.js', import.meta.url).href)}; import { lightGlows } from ${JSON.stringify(new URL('../src/glow.js', import.meta.url).href)};
-    for (const s of ${JSON.stringify(scenes)}) for (const [t, scale] of [[0, 0.1], [0, 0.25], [0, 1], [0.9, 0.1]]) { const svg = compileScene(s).svgAt(t, scale); renderPng(svg); renderPng(lightGlows(svg, 0.8)); } console.log('drawn');`;
+    for (const s of ${JSON.stringify(scenes)}) for (const [t, scale] of [[0, 0.1], [0, 0.25], [0, 1], [0.4, 0.1], [0.9, 0.1]]) { const svg = compileScene(s).svgAt(t, scale); renderPng(svg); renderPng(lightGlows(svg, 0.8)); } console.log('drawn');`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 60_000 }); assert.equal(r.stdout.trim(), 'drawn', r.stderr.slice(0, 300));
 });
 

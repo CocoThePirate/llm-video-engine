@@ -1079,7 +1079,8 @@ function renderPieces(node, p, t, defs, m, canvas, pad) {
     if (!onScreen(box, full, canvas, pad)) return '';
     const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)} ${num(q.s * q.sy)})translate(${num(-cx)} ${num(-cy)})"`;
     const area = filterBox(box, full, canvas, effectReach(q), pad); if (area !== box && isEmpty(area)) return '';
-    const runs = textRuns(piece.text, p), look = `${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, area) || (q.o < 0.999 && reachesOut(mapBox(box, full), canvas) ? layerLimit(box, full, canvas, pad, defs) ?? '' : '')}`;
+    const limit = effects(q, defs, area) || (q.o < 0.999 && reachesOut(mapBox(box, full), canvas) ? layerLimit(box, full, canvas, pad, defs) : ''); if (limit === undefined) return '';
+    const runs = textRuns(piece.text, p), look = `${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${limit}`;
     if (runs.length > 1) return `<g${look}>${drawRuns(runs, p, x, y, rows.get(piece.y))}</g>`;
     return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${look}${runs[0].attrs}${textSize(p)}${rows.get(piece.y)}>${esc(piece.text)}</text>`;
   }).join('');
