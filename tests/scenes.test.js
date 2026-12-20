@@ -44,7 +44,7 @@ test('sounds count from the start of their scene', () => {
 
 test('mistakes in scenes are explained', () => {
   for (const [scenes, top, want] of [[[], {}, /scenes must be a list/], [[{ el: [] }], {}, /scenes\[0\]\.dur must be seconds/], [[{ dur: 2, title: 'x' }], {}, /scenes\[0\]: unknown property "title"; use dur/], [[{ dur: 2 }, { dur: 2, in: 'slide' }], {}, /scenes\[1\]\.in must be a transition/], [[{ dur: 2 }, { dur: 2, in: 'fade 3' }], {}, /scenes\[1\]\.in must/],
-    [[{ dur: 2 }], { dur: 5 }, /leave out dur: .* 2s/], [[{ dur: 2 }], { cam: { s: 2 } }, /cam cannot be used with scenes/], [[{ dur: 2, sfx: { 0: 'pop' } }], { audio: 'a.mp3' }, /sfx cannot be added/], [[{ dur: 2, sfx: { 0: 'bang' } }], {}, /audio\.sfx/], [[{ dur: 2, bg: 'bluish' }], {}, /scenes\[0\]\.bg/], [[{ dur: 2, el: [{ t: 'circle' }] }], {}, /scenes\[0\]\.el\[0\]/], [[7], {}, /scenes\[0\] must be an object/], ['x', {}, /scenes must be a list/]]) assert.throws(() => make(scenes, top), want);
+    [[{ dur: 2 }], { dur: 5 }, /leave out dur: .* 2s/], [[{ dur: 2 }], { cam: { s: 2 } }, /cam belongs inside a scene/], [[{ dur: 2, cam: { zoom: 2 } }], {}, /scenes\[0\]\.cam: unknown property "zoom"/], [[{ dur: 2, cam: { follow: 'x' } }], {}, /scenes\[0\]\.cam\.follow: no element with id "x"/], [[{ dur: 2, sfx: { 0: 'pop' } }], { audio: 'a.mp3' }, /sfx cannot be added/], [[{ dur: 2, sfx: { 0: 'bang' } }], {}, /audio\.sfx/], [[{ dur: 2, bg: 'bluish' }], {}, /scenes\[0\]\.bg/], [[{ dur: 2, el: [{ t: 'circle' }] }], {}, /scenes\[0\]\.el\[0\]/], [[7], {}, /scenes\[0\] must be an object/], ['x', {}, /scenes must be a list/]]) assert.throws(() => make(scenes, top), want);
   assert.throws(() => compileScene({ dur: 1 }), /el must be an array/);
 });
 
@@ -75,6 +75,16 @@ test('a background shared by scenes keeps changing through all of them', async (
   const [early] = await pixel(s, 1.5, 320, 300), [late] = await pixel(s, 3.5, 320, 300); assert.ok(early > 20 && late > early + 60, `${early} ${late}`);
   assert.deepEqual(s.warnings, []);
   assert.equal(await pixel(make([{ dur: 1 }], { bg: {} }), 0.5, 5, 5).then(String), '0,0,0');
+});
+
+test('each scene can have its own camera, with depth and follow', async () => {
+  const el = [dot({ id: 'a', k: { 0: { x: 100 }, 2: { x: 500, e: 'lin' } } }), dot({ x: 500, y: 250, fill: '#ff0000', depth: 0.3 }), dot({ x: 600, y: 40, fill: '#00ff00', depth: 0 }), { t: 'group', x: 200, y: 200, el: [dot({ id: 'in', r: 10, x: 30, y: 0, fill: '#0000ff' })] }], bg = 'lin 0 #102030 #405060';
+  for (const cam of [{ k: { 0: { x: 320 }, 2: { x: 420, s: 1.6, rot: 20 } } }, { follow: 'a', s: 2 }, { follow: 'in', s: 3 }]) for (const how of ['cut', 'left 0.2', 'blur 0.2', 'zoom 0.2']) {
+    const alone = compileScene({ size, dur: 2, bg, cam, el }), s = make([{ dur: 1.5, bg: '#fff' }, { dur: 2, bg, cam, el, in: how }, { dur: 1, in: 'cut' }]);
+    assert.deepEqual(s.warnings, alone.warnings);
+    for (const t of [0.3, 1, 1.9]) for (const [x, y] of [[320, 180], [100, 100], [500, 250], [600, 40], [5, 5], [420, 160]]) { const a = await pixel(s, 1.5 + t, x, y), b = await pixel(alone, t, x, y); assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= 3), `${how} ${JSON.stringify(cam)} at ${t}s, ${x} ${y}: ${a} / ${b}`); }
+  }
+  assert.deepEqual(make([{ dur: 2, cam: { k: { 6: { s: 2 } } }, el }]).warnings, ['scenes[0].cam has a key at 6s, but its scene ends at 2s, so it never gets there']);
 });
 
 test('scene lengths add up exactly, so cuts come on their frame', () => {

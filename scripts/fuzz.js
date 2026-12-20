@@ -79,7 +79,7 @@ for (let id = only ?? 0; only === undefined ? Date.now() < end : id === only; id
   // The same elements as one or more scenes of a longer video. Drawn last, so other cases keep their numbers.
   if (rnd() < 0.15 && Array.isArray(scene.el)) {
     const { dur, bg, el, cam, ...top } = scene, way = () => (rnd() < 0.1 ? pick(junk) : `${pick('cut fade left right rise drop zoom blur pop spin'.split(' '))} ${between(0, 0.8)}`);
-    const part = () => ({ dur: between(0.3, 4), bg: rnd() < 0.2 ? { 0: '#123', 1: colour() } : colour(), el: rnd() < 0.2 ? [] : structuredClone(el), in: way(), ...(rnd() < 0.3 && { sfx: { [between(0, 3)]: 'pop' } }) });
+    const part = () => ({ dur: between(0.3, 4), bg: rnd() < 0.2 ? { 0: '#123', 1: colour() } : colour(), el: rnd() < 0.2 ? [] : structuredClone(el), in: way(), ...(cam !== undefined && rnd() < 0.7 && { cam: structuredClone(cam) }), ...(rnd() < 0.3 && { sfx: { [between(0, 3)]: 'pop' } }) });
     for (const key of Object.keys(scene)) delete scene[key];
     Object.assign(scene, top, { scenes: Array.from({ length: 1 + Math.floor(rnd() * 4) }, part) }, rnd() < 0.2 && { el: structuredClone(el) });
     changes.push(`as ${scene.scenes.length} scenes: ${scene.scenes.map((s) => `${s.dur}s ${JSON.stringify(s.in)}`).join(', ')}`);

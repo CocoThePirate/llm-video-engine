@@ -54,7 +54,7 @@ For cards and other groups, names starting with `$` fill placeholders anywhere i
  {"t":"circle","r":20,"fill":"$c"},{"t":"text","text":"$deg°","size":30,"y":55}]}
 ```
 
-**Several scenes:** for longer videos, give `scenes` instead of `dur`. Each has its own clock from 0, its own `bg` (or the top-level one), normal coordinates, and `in`: how it replaces the scene before (default `fade 0.5`; the first one is there at once unless it has `in`; also `left right rise drop zoom blur`, or `cut`). `sfx` times count from the scene's start. Elements need no `out`. Top-level `el` is drawn over all scenes (a logo); `cam` is not available.
+**Several scenes:** for longer videos, give `scenes` instead of `dur`. Each has its own clock from 0, its own `bg` (or the top-level one), normal coordinates, and `in`: how it replaces the scene before (default `fade 0.5`; the first one is there at once unless it has `in`; also `left right rise drop zoom blur`, or `cut`). `sfx` times count from the scene's start. A scene can have its own `cam`. Elements need no `out`. Top-level `el` is drawn over all scenes (a logo).
 ```json
 {"audio":{"music":"calm"},"scenes":[
  {"dur":4,"bg":"#123","el":[{"t":"text","text":"Boil water","x":640,"y":360,"in":"rise 0.3"}]},
@@ -67,4 +67,4 @@ For cards and other groups, names starting with `$` fill placeholders anywhere i
 
 **Time helpers** work on every element, including `use` and `group`: `at` delays its whole timeline (keys, `in`, `out`, `fall`, children), `loop` then repeats that timeline every n seconds. Before `at` an element holds its first state, but a looping one stays hidden. Key times count from `at` (and from the parent's `at`), so keep them shorter than `loop`. `show` [from,to] limits visibility and ignores the element's own `at` (a delay from `rep` or a parent does shift it), `osc` {"rot":[amplitude,period,phase,from,to]} adds a sway (last three optional; times in seconds): a pendulum is a group at its pivot with `"osc":{"rot":[25,2]}`, and labels stay upright outside it.
 
-**Camera** starts at the centre with zoom 1: `"cam":{"k":{"0":{"x":640},"5":{"x":1200,"s":1.3}}}`. `x y` is the point at screen centre, `s` zoom. `"follow":"earth"` keeps an element centred, even inside moving groups; key `f` from 0 to 1 to glide onto it: `"cam":{"follow":"earth","k":{"5":{"f":0,"s":1},"7":{"f":1,"s":3}}}`. On top-level elements, `depth` 1 moves with the world, 0.3 is distant scenery, 0 is pinned to the screen (titles).
+**Camera** starts at the centre with zoom 1: `"cam":{"k":{"0":{"x":640},"5":{"x":1200,"s":1.3}}}`. `x y` is the point at screen centre, `s` zoom. `"follow":"earth"` keeps an element centred, even inside moving groups; key `f` from 0 to 1 to glide onto it: `"cam":{"follow":"earth","k":{"5":{"f":0,"s":1},"7":{"f":1,"s":3}}}`. On the top-level elements (of the video or of a scene), `depth` 1 moves with the world, 0.3 is distant scenery, 0 is pinned to the screen (titles).

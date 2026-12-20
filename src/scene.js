@@ -167,7 +167,7 @@ function compileElement(spec, where, ctx) {
   if ([node.enter, node.exit].some((q) => q?.name === 'draw') && type !== 'line' && (['text', 'group', 'use'].includes(type) || (spec.stroke === undefined && !tracks.stroke && !(ctx.stroked && spec.fill === undefined)))) {
     ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} uses "draw", which only works on lines and on shapes with a stroke`);
   }
-  if ((spec.depth !== undefined || tracks.depth) && (where.includes('.el[') || where.startsWith('defs.'))) {
+  if ((spec.depth !== undefined || tracks.depth) && (where.replace(/^scenes\[\d+\]\.el/, 'el').includes('.el[') || where.startsWith('defs.'))) {
     ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} has "depth", which only works on top-level elements; set it on the outermost group`);
   }
   const outer = ctx.stroked;
@@ -290,7 +290,7 @@ function repeat(nodes, rep, where, ctx) {
   });
 }
 
-const SCENE = ['dur', 'bg', 'el', 'in', 'sfx'], CHANGES = ['fade', 'left', 'right', 'rise', 'drop', 'zoom', 'blur', 'pop', 'spin'];
+const SCENE = ['dur', 'bg', 'el', 'in', 'cam', 'sfx'], CHANGES = ['fade', 'left', 'right', 'rise', 'drop', 'zoom', 'blur', 'pop', 'spin'];
 /** Work out when each of several scenes starts, and put their sounds on the video's clock. */
 function planScenes({ scenes, audio, dur, cam }, problems) {
   const list = [], sfx = { ...(typeof audio === 'object' ? audio?.sfx : undefined) }; let start = 0, sounds = false;
@@ -312,11 +312,22 @@ function planScenes({ scenes, audio, dur, cam }, problems) {
   });
   if (sounds && typeof audio === 'string') problems.push('sfx cannot be added to an audio file; use either');
   if (dur !== undefined && !(Math.abs(dur - start) < 0.01)) problems.push(`leave out dur: the video is as long as its scenes together, ${num(start)}s`);
-  if (cam !== undefined) problems.push('cam cannot be used with scenes; move or scale a group inside the scene instead');
+  if (cam !== undefined) problems.push('cam belongs inside a scene: {"dur":5,"cam":{...},"el":[...]}');
   return { dur: start || 1, audio: sounds && typeof audio !== 'string' ? { ...audio, sfx } : audio, list };
 }
 
 /** Each scene is a group with a background, its own clock, and a preset that brings it in over the one before. */
+function compileCam(input, nodes, [W, H], where, problems) {
+  const camBase = { x: W / 2, y: H / 2, s: 1, rot: 0, f: 1 };
+  const { k: camKeys, osc: camOsc, follow, ...camSpec } = input || {};
+  for (const p of Object.keys(camSpec)) if (!(p in camBase)) problems.push(`${where}: unknown property "${p}"; use x, y, s, rot, follow, f, k, osc`);
+    else if (badNumber(p, camSpec[p])) problems.push(`${where}.${p} ${badNumber(p, camSpec[p])}`);
+  const target = follow === undefined ? undefined : findPath(nodes, follow);
+  if (follow !== undefined && !target) problems.push(`${where}.follow: no element with id "${follow}"`);
+  const cam = { last: Math.max(0, ...Object.keys(camKeys ?? {}).map(Number).filter(Number.isFinite)), spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, f: undefined, ...camSpec }, camKeys, where, problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, where, problems) };
+  return { W, H, cam, target };
+}
+
 function compileScenes({ list }, shared, [W, H], ctx) {
   const whole = ctx.dur;
   const nodes = list.flatMap(({ where, scene, start, name, length }, i) => {
@@ -325,9 +336,10 @@ function compileScenes({ list }, shared, [W, H], ctx) {
     const show = [start, ...(next ? [next.start + next.length] : [])], slides = length > 0 && ['left', 'right', 'rise', 'drop', 'blur'].includes(name);
     const node = compileElement({ t: 'group', at: start, show, el: scene.el ?? [], ...(length > 0 && { in: `${name} 0 ${length}` }) }, where, ctx);
     // Where the contents slide or sharpen, the background fades in place: moved or blurred too, it would leave a strip of the old scene.
-    const back = compileElement({ t: 'rect', ...(slides && { at: start, show, in: `fade 0 ${length}` }), x: W / 2, y: H / 2, w: W, h: H, ...(bg && typeof bg === 'object' ? { k: Object.fromEntries(Object.entries(bg).map(([t, fill]) => [t, { fill }])) } : { fill: bg }) }, `${where}.bg`, ctx);
+    const back = compileElement({ t: 'rect', depth: 0, ...(slides && { at: start, show, in: `fade 0 ${length}` }), x: W / 2, y: H / 2, w: W, h: H, ...(bg && typeof bg === 'object' ? { k: Object.fromEntries(Object.entries(bg).map(([t, fill]) => [t, { fill }])) } : { fill: bg }) }, `${where}.bg`, ctx);
     if (!node || !back) return [];
     if (scene.bg === undefined) back.tracks.fill = (t) => shared(start + t); // one background behind several scenes keeps running
+    if (scene.cam !== undefined) node.camera = compileCam(scene.cam, node.children, [W, H], `${where}.cam`, ctx.problems);
     if (!slides) { node.children.unshift(back); node.weight++; }
     return [...(slides ? [back] : []), Object.assign(node, { middle: [W / 2, H / 2], length: scene.dur })];
   });
@@ -368,13 +380,7 @@ export function compileScene(input) {
   const ids = new Set();
   for (const { spec } of nodes) if (spec.id) { if (ids.has(spec.id)) problems.push(`duplicate id "${spec.id}"`); ids.add(spec.id); }
 
-  const camBase = { x: W / 2, y: H / 2, s: 1, rot: 0, f: 1 };
-  const { k: camKeys, osc: camOsc, follow, ...camSpec } = input.cam || {};
-  for (const p of Object.keys(camSpec)) if (!(p in camBase)) problems.push(`cam: unknown property "${p}"; use x, y, s, rot, follow, f, k, osc`);
-    else if (badNumber(p, camSpec[p])) problems.push(`cam.${p} ${badNumber(p, camSpec[p])}`);
-  const target = follow === undefined ? undefined : findPath(nodes, follow);
-  if (follow !== undefined && !target) problems.push(`cam.follow: no element with id "${follow}"`);
-  const cam = { last: Math.max(0, ...Object.keys(camKeys ?? {}).map(Number).filter(Number.isFinite)), spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, f: undefined, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, 'cam', problems) };
+  const { cam, target } = compileCam(input.cam, nodes, [W, H], 'cam', problems);
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, shapes, cam, bgTrack, target };
@@ -818,6 +824,7 @@ function lateKeys({ nodes, cam, dur }) {
       const start = base + (n.spec.at ?? 0), times = Object.keys(n.spec.k ?? {}).map(Number), again = looping || n.spec.loop > 0;
       // Of several copies, the one that gets furthest counts.
       if (times.length) { const at = again ? 0 : start + Math.max(...times) - (part?.from ?? 0), end = part?.length ?? dur, old = first.get(n.where); if (!old || at - end < old.at - old.end) first.set(n.where, { at, end, what: part ? 'its scene' : 'the video', name: n.spec.id ? `"${n.spec.id}"` : n.where }); }
+      if (n.camera?.cam.last) first.set(`${n.where}.cam`, { at: n.camera.cam.last, end: n.length, what: 'its scene', name: `${n.where}.cam` });
       if (n.children) walk(n.children, start, again, n.length ? { from: start, length: n.length } : part);
     }
   };
@@ -899,9 +906,9 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
     const passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke, sw: own('sw'), dash: own('dash'), cap: own('cap') };
     // A child just outside the frame still matters when this group's glow, blur or shadow reaches in.
     const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
-    const { part } = canvas;
+    const { part } = canvas, moved = node.camera && cameraFor(node.camera, lt);
     if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; }
-    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, undefined, passed, inside, reach); if (r) { inner += r.svg; box = union(box, r.box); } }
+    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach); if (r) { inner += r.svg; box = union(box, r.box); } }
     canvas.alpha = alpha; canvas.part = part;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
@@ -939,16 +946,21 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   return { svg: layer(`${cam?.tf ?? ''}${tf}`, inner, p, box, full, parent, canvas, pad, defs, defs.shadows > shadows), box: mapBox(box, local) };
 }
 
-function renderSvg(scene, t, scale = 1, canvas = [scene.W * scale, scene.H * scale]) {
-  const { W, H } = scene, defs = new Defs(), c = cameraAt(scene, t);
-  const still = c.x === W / 2 && c.y === H / 2 && c.s === 1 && !c.rot;
+/** How the camera moves elements at time t, by their depth; undefined while it is in its place. */
+function cameraFor(scene, t) {
+  const { W, H } = scene, c = cameraAt(scene, t);
+  if (c.x === W / 2 && c.y === H / 2 && c.s === 1 && !c.rot) return undefined;
   // depth 0 is pinned to the screen (titles), 1 moves with the world, between is distant background.
-  const camera = still ? undefined : (depth) => {
+  return (depth) => {
     if (!depth) return undefined;
     const z = Math.max(0.01, 1 + (c.s - 1) * depth);
     const px = W / 2 + (c.x - W / 2) * depth, py = H / 2 + (c.y - H / 2) * depth;
     return { m: place(W / 2, H / 2, -c.rot, 0, z, z, px, py), tf: `translate(${num(W / 2)} ${num(H / 2)})scale(${num(z)})${c.rot ? `rotate(${num(-c.rot)})` : ''}translate(${num(-px)} ${num(-py)})` };
   };
+}
+
+function renderSvg(scene, t, scale = 1, canvas = [scene.W * scale, scene.H * scale]) {
+  const { W, H } = scene, defs = new Defs(), camera = cameraFor(scene, t);
   const back = `<rect width="${W}" height="${H}" fill="${paint(scene.bgTrack(t), defs)}"/>`;
   const body = scene.nodes.map((n) => renderNode(n, t, defs, [scale, 0, 0, scale, 0, 0], canvas, camera)?.svg ?? '').join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(W * scale)}" height="${Math.round(H * scale)}" viewBox="0 0 ${W} ${H}">${defs}${back}${body}</svg>`;
