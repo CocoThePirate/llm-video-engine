@@ -21,14 +21,14 @@ const rnd = () => { state = (state + 0x6d2b79f5) | 0; let t = Math.imul(state ^ 
 const pick = (a) => a[Math.floor(rnd() * a.length)], between = (a, b) => Math.round((a + rnd() * (b - a)) * 100) / 100;
 
 const junk = [null, true, -1, 0, 1e9, -1e9, 0.0001, '', 'x', '#f00', 'lin', 'lin 90', 'lin x #f00 #00f', 'pop', 'pop 1 0', 'grow 0', [], [1], [1, 2], [[1, 2]], [null], {}, { a: 1 }, 'M0 0', 'star 0 0', 'circle -5', '{n}', '1 2 3 #000', '__proto__'];
-const props = 'x y s o rot spin fill stroke sw glow shadow blur trim dash cap in out fall rep along p n k osc at loop show depth d pts text size font weight wrap split stagger anchor el ref r w h cr id cam follow bg mblur'.split(' ');
+const props = 'x y s o rot spin fill stroke sw glow shadow blur trim dash cap in out fall fly rep along p n k osc at loop show depth d pts text size font weight wrap split stagger anchor el ref r w h cr id cam follow bg mblur'.split(' ');
 const colour = () => pick(['#f80', '#123456', '#0f08', 'none', 'lin 90 #f00 #00f', 'rad #fff #000', 'rgba(10, 20, 30, 0.5)', 'rad #ff0 none', 'lin 0 #f00 none #00f', 'hsl(120deg 100% 40% / 50%)']);
 const preset = () => `${pick('fade pop rise drop left right zoom spin blur grow draw type'.split(' '))} ${between(0, 3)} ${between(0, 1.5)}${rnd() < 0.3 ? ` ${pick('lin in out io in3 out3 expo back bounce elastic hold'.split(' '))}` : ''}`;
 // Values that usually make sense, so most scenes get as far as drawing.
 const sensible = {
   x: () => between(-5000, 5000), y: () => between(-5000, 5000), s: () => (rnd() < 0.2 ? between(-90, 90) : between(-3, 8)), sx: () => between(-2, 3), sy: () => between(-2, 3), rot: () => between(-720, 720), skew: () => between(-80, 80), px: () => between(-300, 300), o: () => between(0, 1),
   spin: () => between(-400, 400), fill: colour, stroke: colour, sw: () => between(0, 60), glow: () => `${between(0, 60)} ${pick(['#fff', '#f80'])}`, shadow: () => `${between(-40, 40)} ${between(-40, 40)} ${between(0, 30)} #0008`, blur: () => between(0, 60),
-  trim: () => between(-0.2, 1.2), dash: () => pick(['4', '10 6', '1 2 3', '0 0']), cap: () => pick(['flat', 'round']), in: preset, out: preset, fall: () => ({ floor: between(-200, 900), bounce: between(0, 0.95), squash: between(0, 0.8) }),
+  trim: () => between(-0.2, 1.2), dash: () => pick(['4', '10 6', '1 2 3', '0 0']), cap: () => pick(['flat', 'round']), in: preset, out: preset, fall: () => ({ floor: between(-200, 900), bounce: between(0, 0.95), squash: between(0, 0.8) }), fly: () => ({ speed: between(0, 3000), angle: between(-180, 180), spread: between(0, 360), g: between(-500, 3000) }),
   rep: () => ({ n: Math.ceil(rnd() * 12), x: between(-200, 200), rot: between(-90, 90), s: between(0.3, 1.5), at: between(0, 0.5), jit: [between(0, 900), between(0, 900), between(0, 2)], ...(rnd() < 0.3 && { n: 2, vals: pick([{ x: [between(0, 900), 5] }, { $a: [1, 2] }, { $a: ['#f80', 'x'], y: [1, 2] }]) }), ...(rnd() < 0.2 && { n: 5, vals: { fill: ['#f80', '#08f'], s: [1, 0.5, 2] } }) }),
   along: () => pick(['M0 0L400 300', 'circle 200', 'M0 0Q300 -300 600 0M50 50L80 80']), p: () => between(-0.5, 1.5), osc: () => ({ [pick(['x', 'rot', 's', 'o', 'r'])]: [between(-100, 100), between(0.1, 4), between(0, 1)] }),
   at: () => between(-2, 4), loop: () => between(0.1, 3), show: () => [between(0, 2), between(0, 5)], depth: () => between(0, 2), d: () => pick(['circle 80', 'star 5 100 45', 'heart 90', 'M0 0L200 0M0 100L200 100', 'M0 0H200V200H0ZM50 50V150H150V50Z', 'M0 0A50 50 0 1 1 10 10']),
@@ -41,21 +41,25 @@ const elements = (o, out = []) => { for (const x of objects(o)) if (typeof x.t =
 
 /**
  * The share of values that clearly change when text outlines and small glow pictures are used, against the plain renderer.
- * The plain picture is drawn with a wide border and cut out of it: at the edge of its canvas the renderer loses
- * part of a glow inside a glowing group, and the small pictures do not.
+ * The plain renderer has two faults of its own: at the edge of its canvas it loses part of a glow inside a glowing
+ * group, and with a border around the canvas it draws long hairlines differently. So a picture only counts as
+ * different when it matches neither the plain picture nor one cut out of a larger canvas.
  */
 async function difference(svg) {
   outlineText(svg); // text is replaced when it is seen a second time
   const quick = lightGlows(outlineText(svg), 2);
   if (quick === svg) return 0;
-  const [, w, h, W, H] = /^<svg[^>]* width="(\d+)" height="(\d+)" viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg).map(Number), edge = 100, [ex, ey] = [(edge * W) / w, (edge * H) / h];
-  const wide = svg.replace(/ width="\d+" height="\d+" viewBox="[^"]+"/, ` width="${w + 2 * edge}" height="${h + 2 * edge}" viewBox="${-ex} ${-ey} ${W + 2 * ex} ${H + 2 * ey}"`);
-  const [all, b] = [wide, quick].map((s) => new Resvg(s, { font: fontsFor(s) }).render().pixels), a = Buffer.alloc(b.length);
-  for (let y = 0; y < h; y++) all.copy(a, y * w * 4, ((y + edge) * (w + 2 * edge) + edge) * 4, ((y + edge) * (w + 2 * edge) + edge + w) * 4);
-  let off = 0;
-  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 24) off++;
+  const pixels = (s) => new Resvg(s, { font: fontsFor(s) }).render().pixels, b = pixels(quick);
+  const share = (a) => { let off = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 24) off++; return off / a.length; };
+  let off = share(pixels(svg));
+  if (off > 0.003) {
+    const [, w, h, W, H] = /^<svg[^>]* width="(\d+)" height="(\d+)" viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg).map(Number), edge = 100, [ex, ey] = [(edge * W) / w, (edge * H) / h], row = (w + 2 * edge) * 4;
+    const all = pixels(svg.replace(/ width="\d+" height="\d+" viewBox="[^"]+"/, ` width="${w + 2 * edge}" height="${h + 2 * edge}" viewBox="${-ex} ${-ey} ${W + 2 * ex} ${H + 2 * ey}"`)), a = Buffer.alloc(b.length);
+    for (let y = 0; y < h; y++) all.copy(a, y * w * 4, (y + edge) * row + edge * 4, (y + edge) * row + (edge + w) * 4);
+    off = Math.min(off, share(a));
+  }
   await new Promise((r) => setImmediate(r));
-  return off / a.length;
+  return off;
 }
 
 const faults = new Map(), end = Date.now() + seconds * 1000;

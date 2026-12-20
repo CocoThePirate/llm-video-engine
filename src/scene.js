@@ -4,10 +4,10 @@ import { NAMED } from './colors.js';
 import { parsePath, pathLength, pointAt, toD } from './path.js';
 import { esc, FONTS, joinedScript, layoutPieces, suitFont, textRuns, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
-import { parseFall, planFall } from './physics.js';
+import { parseFall, parseFly, planFall, planFly } from './physics.js';
 import { checkAudio } from './audio.js';
 
-export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'cap', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'rep', 'along', 'p', 'turn', 'spin'];
+export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'cap', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'fly', 'rep', 'along', 'p', 'turn', 'spin'];
 export const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
@@ -19,7 +19,7 @@ export const TYPES = {
   use: ['ref'],
 };
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
-const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
+const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'fly', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
 const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left']);
 const TOP = ['scenes', 'size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
@@ -182,6 +182,11 @@ function compileElement(spec, where, ctx) {
   const uses = (p) => spec[p] !== undefined || !!tracks[p] || node.osc.some(([o]) => o === p);
   // Reading an element's size needs valid values throughout, and a sane number of shapes.
   const ready = !problems.length && node.weight <= LIMITS.shapes;
+  if (spec.fly !== undefined) {
+    node.fly = parseFly(spec.fly, name, problems);
+    if (spec.fall !== undefined || spec.along !== undefined) problems.push(`${name}: use only one of fly, fall and along`);
+    if (node.fly) node.flight = planFly(node.fly);
+  }
   if (spec.fall !== undefined) {
     const fall = parseFall(spec.fall, name, problems);
     if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
@@ -196,7 +201,7 @@ function compileElement(spec, where, ctx) {
   // A group placed by its children alone has its origin in the frame's corner. Scaling or turning it on
   // entry about that corner would make it fly across the screen, so it uses its children's middle.
   const turning = [node.enter, node.exit].map((q) => q?.name).filter((q) => ['pop', 'zoom', 'spin', 'grow'].includes(q));
-  if (node.children && turning.length && ready && !spec.x && !spec.y && !['px', 'py', 's', 'sx', 'sy', 'rot', 'skew', 'spin', 'along', 'base', 'fall'].some(uses)) {
+  if (node.children && turning.length && ready && !spec.x && !spec.y && !['px', 'py', 's', 'sx', 'sy', 'rot', 'skew', 'spin', 'along', 'base', 'fall', 'fly'].some(uses)) {
     const b = bounds(node, propsAt(node, 0), [1, 0, 0, 1, 0, 0]);
     // Where x or y moves, the origin may have been chosen on purpose, such as a character's feet. It then lies on or in the children.
     const inside = (i) => b[i] < -1 && b[i + 2] > 1, touches = (i) => b[i] <= 1 && b[i + 2] >= -1;
@@ -275,12 +280,14 @@ function repeat(nodes, rep, where, ctx) {
   }
   // Scattered but repeatable: the same scene always renders the same way. Each element has a pattern of
   // its own, or confetti written as one element per colour would fall in identical clumps.
-  const own = jit.some(Boolean) ? (ctx.scatters = (ctx.scatters ?? -1) + 1) : 0;
+  const own = jit.some(Boolean) || nodes.some((node) => node.fly) ? (ctx.scatters = (ctx.scatters ?? -1) + 1) : 0;
   const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + (salt + own * 4) * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
   return Array.from({ length: n }, (_, i) => {
     let node = nodes[i % nodes.length];
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
     let dy = row * y + (jit[1] || 0) * rand(i, 2);
+    // Directions are spread evenly but in no order, or copies that start one after another would sweep from side to side.
+    if (node.fly) node = { ...node, flight: planFly(node.fly, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2) };
     // Falling copies start at different heights but share one floor.
     if (node.fallFrom && dy && !rot && s === 1) { node = { ...node, fall: node.fallFrom(dy) }; dy = 0; }
     return {
@@ -511,6 +518,11 @@ function propsAt(node, t, lead = 0) {
     const q = pointAt(p.along, p.p ?? 0);
     p.x += q.x; p.y += q.y;
     if (p.turn) p.rot += q.angle;
+  }
+  if (node.flight) {
+    const f = node.flight(Math.max(0, t));
+    p.x += f.x; p.y += f.y;
+    if (p.turn) p.rot += f.angle;
   }
   if (node.type === 'text') { p.text = formatText(p); const { font, weight } = suitFont(p.text, p); p.font = font; p.weight = weight; }
   if (node.fall) {
@@ -810,6 +822,7 @@ function ownMoments(scene, seen) {
       if (show) add(base + (show[0] + Math.min(show[1] ?? dur, dur)) / 2);
       if (n.enter) add(start + n.enter.start + n.enter.length);
       if (n.exit) add(start + n.exit.start - 0.02);
+      if (n.flight) for (const t of [0.1, 0.3, 0.6, 1, 1.5, 2.5]) add(start + t);
       // Something that crosses the frame is outside it at both keys.
       (n.spec.k ? [0, ...Object.keys(n.spec.k).map(Number)] : []).sort((a, b) => a - b).forEach((t, i, all) => { add(start + t); if (i) add(start + (t + all[i - 1]) / 2); });
       if (n.children) walk(n.children, start);

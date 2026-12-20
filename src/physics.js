@@ -40,3 +40,20 @@ export function planFall({ floor, g, bounce, squash }, bottom) {
     return { bottom: y, sx: 1 / sy, sy }; // volume is preserved
   };
 }
+
+const FLY = { speed: 700, angle: -90, spread: 0, g: 900 };
+/** Thrown into the air: {"speed":700,"angle":-90,"spread":60,"g":900}. Copies made by rep each get a direction and speed of their own. */
+export function parseFly(fly, where, problems) {
+  if (typeof fly !== 'object' || fly === null || Array.isArray(fly)) { problems.push(`${where}.fly must be an object, e.g. {"speed":700,"angle":-90,"spread":60,"g":900}`); return null; }
+  const extra = Object.keys(fly).find((k) => !Object.hasOwn(FLY, k)), all = { ...FLY, ...fly };
+  if (extra) problems.push(`${where}.fly: unknown property "${extra}"; use speed, angle, spread, g`);
+  if (Object.values(all).some((v) => !Number.isFinite(v) || Math.abs(v) > 20_000)) { problems.push(`${where}.fly needs numbers: speed in px per second, angle in degrees (-90 is up, 0 is right), spread in degrees, g`); return null; }
+  return all;
+}
+
+/** Where a thrown thing is after t seconds, and the way it is heading. `side` 0 to 1 picks a direction within the spread, `slow` 0 to 1 a lower speed. */
+export function planFly({ speed, angle, spread, g }, side = 0.5, slow = 0) {
+  const a = ((angle + spread * (side - 0.5)) * Math.PI) / 180, v = speed * (1 - 0.45 * slow), vx = v * Math.cos(a), vy = v * Math.sin(a);
+  const near = (d) => Math.max(-20_000, Math.min(20_000, d)); // long out of sight, and within what the renderer can draw
+  return (t) => ({ x: near(vx * t), y: near(vy * t + (g * t * t) / 2), angle: (Math.atan2(vy + g * t, vx) * 180) / Math.PI });
+}
