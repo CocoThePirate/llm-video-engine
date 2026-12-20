@@ -1044,7 +1044,7 @@ function tailOf(node, t, parent, canvas, camera, colours, lead, pad) {
   const lt = localTime(spec, t, lead), p = propsAt(node, lt, lead), length = Math.min(node.trail, lt);
   if (length < 1e-3 || !applyPresets(p, node.enter, node.exit, lt) || p.o <= 0.01) return null;
   const size = bounds(node, p, [1, 0, 0, 1, 0, 0]); if (!size) return null;
-  const thick = ((node.type === 'line' ? p.sw : Math.min(size[2] - size[0], size[3] - size[1])) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy));
+  const thick = ((node.type === 'line' && (p.fill === undefined || /^\s*none\s*$/i.test(p.fill)) ? p.sw : Math.min(size[2] - size[0], size[3] - size[1])) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy));
   if (!(thick > 0.1)) return null; // it has shrunk to nothing
   const mid = [(size[0] + size[2]) / 2, (size[1] + size[3]) / 2], middle = (q) => { if (node.middle) [q.px, q.py] = node.middle; const m = matrixOf(q); return [m[0] * mid[0] + m[2] * mid[1] + m[4], m[1] * mid[0] + m[3] * mid[1] + m[5]]; };
   const way = Array.from({ length: 9 }, (_, i) => propsAt(node, lt - (length * i) / 8, lead)).map(middle), [now] = way, left = [], right = [], [hx, hy] = middle(p);

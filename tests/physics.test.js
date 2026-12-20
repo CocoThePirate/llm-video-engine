@@ -79,6 +79,7 @@ test('a trail follows what is thrown, from its start until it has left the pictu
   assert.deepEqual(xs(moving({ y: 300, at: 1, k: { 0: { x: 100 }, 2: { x: 900, e: 'lin' } } }, 0.9)), []);
   assert.equal(xs(moving({ x: 400, y: 100, fall: { floor: 600 } }, 0.4)).length, 1); assert.equal(xs(moving({ along: 'M100 100H900', k: { 0: { p: 0 }, 2: { p: 1 } } }, 1)).length, 1);
   assert.deepEqual(tail(compileScene({ dur: 3, el: [{ t: 'line', pts: [[0, 0], [-200, 100]], stroke: '#f80', sw: 6, trail: 0.2, y: 300, k: { 0: { x: 300 }, 2: { x: 900, e: 'lin' } } }] }).svgAt(1)).map(({ y }) => Math.max(...y) - Math.min(...y)), [6], 'as thick as the line, not as its box');
+  const plane = tail(compileScene({ dur: 3, el: [{ t: 'line', closed: true, pts: [[100, 0], [-100, -70], [-100, 70]], fill: '#f80', sw: 3, trail: 0.2, y: 300, k: { 0: { x: 300 }, 2: { x: 900, e: 'lin' } } }] }).svgAt(1)); assert.equal(Math.max(...plane[0].y) - Math.min(...plane[0].y), 140, 'a closed and filled line is a shape');
   // It starts at the middle of what is drawn, wherever the element's own origin is.
   const start = (el) => { const [q] = tail(compileScene({ dur: 3, el: [{ fill: '#f80', trail: 0.2, fly: { speed: 500, angle: 0, g: 0 }, ...el }] }).svgAt(0.6)); return [Math.max(...q.x), (Math.max(...q.y) + Math.min(...q.y)) / 2].map(Math.round); };
   assert.deepEqual(start({ t: 'group', el: [{ t: 'circle', r: 20, x: 100, y: 300 }] }), [400, 300]); assert.deepEqual(start({ t: 'path', d: 'M80 280H120V320H80Z' }), [400, 300]);
