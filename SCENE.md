@@ -9,7 +9,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 ]}
 ```
 
-**Top level:** `dur` seconds (required), `el` elements, back to front (required), `size` [1280,720], `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path.
+**Top level:** `dur` seconds (required), `el` elements, back to front (required), `size` [1280,720], `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path, `mblur` 0-1 motion blur (0.5 is film-like; slower to render).
 
 **Elements** (`t`). Shapes are centred on `x`,`y`; origin is top left, y points down.
 
@@ -31,6 +31,8 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 **Eases:** `lin in out io in3 out3 expo back bounce elastic hold`.
 
 **Enter and exit:** `"in":"pop 0.5 0.4"`, `"out":"fade 3 0.4"` = name, start, duration (default 0.5). Names: `fade pop rise drop left right zoom spin blur draw type`. Hidden before `in` and after `out`. With `split`, each piece follows in turn. Prefer these to keying `o` and `s` by hand.
+
+**Gravity:** `"fall":{"floor":600,"bounce":0.7}` drops an element from its `y` at time 0 and bounces it on the floor line, with squash and stretch. Optional `g` 2400, `squash` 0.3. Use `at` to delay the drop and a parent group to move it sideways.
 
 **Time helpers:** `at` delays an element's whole timeline, `loop` repeats it every n seconds, `show` [from,to] limits visibility, `osc` {"rot":[amplitude,period,phase,from,to]} adds a sway (last three optional).
 

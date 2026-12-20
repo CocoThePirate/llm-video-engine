@@ -3,8 +3,9 @@ import { makeTrack, EASES } from './tween.js';
 import { parsePath, pathLength, toD } from './path.js';
 import { esc, fontAttrs, layoutPieces, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
+import { parseFall, planFall } from './physics.js';
 
-const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out'];
+const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall'];
 const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
@@ -17,10 +18,10 @@ const TYPES = {
 };
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
 const ALL_PROPS = new Set([...COMMON, ...Object.values(TYPES).flat()]);
-const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'in', 'out', 'wrap', 'split', 'stagger']);
+const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'fall', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
 const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger']);
-const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title'];
+const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120 };
 
 const num = (n) => String(Math.round(n * 1000) / 1000);
@@ -96,6 +97,13 @@ function compileElement(spec, where, ctx) {
   const node = { type, spec, tracks, osc: Object.entries(spec.osc || {}) };
   if (spec.in !== undefined) node.enter = parsePreset(spec.in, `${name}.in`, problems);
   if (spec.out !== undefined) node.exit = parsePreset(spec.out, `${name}.out`, problems);
+  if (spec.fall !== undefined) {
+    const fall = parseFall(spec.fall, name, problems);
+    // Shapes land on their underside; groups and paths land on their own origin.
+    node.half = type === 'circle' ? spec.r : type === 'rect' || type === 'ellipse' ? spec.h / 2 : 0;
+    if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
+    if (fall) node.fall = planFall(fall, (spec.y ?? 0) + node.half);
+  }
   if (spec.split !== undefined && !['char', 'word'].includes(spec.split)) problems.push(`${name}.split must be "char" or "word"`);
   const unit = spec.split ?? (node.enter?.name === 'type' ? 'char' : undefined);
   if (type === 'text' && unit && typeof spec.text === 'string' && !tracks.text) {
@@ -128,6 +136,8 @@ export function compileScene(input) {
   if (!(dur > 0 && dur <= LIMITS.dur)) problems.push(`dur must be seconds between 0 and ${LIMITS.dur}`);
   if (!(fps >= 1 && fps <= LIMITS.fps)) problems.push(`fps must be 1 to ${LIMITS.fps}`);
 
+  const mblur = input.mblur ?? 0;
+  if (!(mblur >= 0 && mblur <= 1)) problems.push('mblur must be 0 to 1 (0.5 looks like film)');
   const defs = input.defs || {}, compiled = {}, active = new Set();
   const ctx = {
     problems, defs,
@@ -150,7 +160,7 @@ export function compileScene(input) {
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack };
-  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, warnings: findClippedText(scene), svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, warnings: findClippedText(scene), svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 function propsAt(node, t) {
@@ -160,6 +170,11 @@ function propsAt(node, t) {
     // Fade in and out of the window over a quarter second, so a walk cycle settles instead of snapping.
     const gate = Math.min(1, Math.max(0, (t - from) / 0.25), Math.max(0, (to - t) / 0.25));
     if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * t) / period + phase * 2 * Math.PI);
+  }
+  if (node.fall) {
+    const f = node.fall(t);
+    p.sx *= f.sx; p.sy *= f.sy;
+    p.y = f.bottom - node.half * f.sy;
   }
   return p;
 }

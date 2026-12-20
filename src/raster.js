@@ -10,14 +10,33 @@ const noFonts = { loadSystemFonts: false };
 const draw = (svg) => new Resvg(svg, { font: svg.includes('<text') ? textFonts : noFonts }).render();
 export const renderPng = (svg) => draw(svg).asPng();
 
+const BLUR_SAMPLES = 8;
+function average(n, sample) {
+  let sum;
+  for (let i = 0; i < n; i++) {
+    const px = sample(i);
+    sum ||= new Uint16Array(px.length);
+    for (let j = 0; j < px.length; j++) sum[j] += px[j];
+  }
+  const out = new Uint8Array(sum.length);
+  for (let j = 0; j < sum.length; j++) out[j] = (sum[j] + n / 2) / n;
+  return out;
+}
+
 if (!isMainThread && workerData?.role === 'raster') {
   importMeasures(workerData.measures);
   const scene = compileScene(workerData.scene);
   let lastSvg, lastPixels;
   parentPort.on('message', ({ index, t }) => {
-    const svg = scene.svgAt(t, workerData.scale);
-    if (svg !== lastSvg) { lastPixels = draw(svg).pixels; lastSvg = svg; }
-    const out = new Uint8Array(lastPixels); // copy, because the buffer is transferred away
+    const still = (time) => {
+      const svg = scene.svgAt(time, workerData.scale);
+      if (svg !== lastSvg) { lastPixels = draw(svg).pixels; lastSvg = svg; }
+      return lastPixels;
+    };
+    // Motion blur averages several moments within the shutter; unchanged frames skip the extra work.
+    const open = scene.mblur / scene.fps;
+    const moving = open > 0 && scene.svgAt(t, 1) !== scene.svgAt(t + open, 1);
+    const out = moving ? average(BLUR_SAMPLES, (i) => still(t + (open * i) / BLUR_SAMPLES)) : new Uint8Array(still(t)); // copy, because the buffer is transferred away
     parentPort.postMessage({ index, pixels: out }, [out.buffer]);
   });
 }

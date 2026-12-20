@@ -88,3 +88,12 @@ test('MCP server: small text replies, real file, useful errors, no overwriting',
     assert.match((await call('scene_guide', {})).text, /create_video|"el"/);
   } finally { await client.close(); }
 });
+
+test('motion blur smears a moving edge but leaves still areas exact', async () => {
+  const fast = { ...scene, mblur: 1, el: [{ ...scene.el[0], k: { 0: { x: -200 }, 1: { x: 520, e: 'lin' } } }] };
+  const sharp = await createVideo({ ...fast, mblur: 0 }, { output: join(dir, 's.mp4') }), soft = await createVideo(fast, { output: join(dir, 'mb.mp4') });
+  close(await pixel(soft.path, 15, 20, 20), [0x20, 0x40, 0x80]);
+  const row = async (f) => Promise.all([176, 182, 188, 194, 200].map(async (x) => (await pixel(f, 15, x, 90))[0]));
+  const partial = (v) => v.filter((r) => r > 60 && r < 225).length;
+  assert.ok(partial(await row(soft.path)) > partial(await row(sharp.path)), 'blurred edge should have more in-between values');
+});
