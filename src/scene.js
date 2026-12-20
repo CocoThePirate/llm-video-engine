@@ -343,10 +343,10 @@ const toss = (node, side, slow, sink = node.sink ?? 0) => ({ toss: [side, slow],
 const RESHAPING = ['r', 'w', 'h', 'cr', 'd', 'pts', 'text', 'size', 'n', 'weight', 'ls', 'wrap'], SHAPING = [...RESHAPING, 'clip', 'sx', 'sy', 'skew', 'px', 'py', 'base'];
 const changes = (node, names) => names.some((k) => node.tracks[k] || node.osc.some(([o]) => o === k));
 function lowOf(node, p) {
-  if (node.foot === undefined) node.foot = changes(node, RESHAPING) ? null : { body: contentFoot(node, p, node.body), all: node.body && contentFoot(node, p), edges: new WeakMap() };
+  if (node.foot === undefined) node.foot = changes(node, RESHAPING) ? null : { body: contentFoot(node, p, node.body), all: node.body && contentFoot(node, p), edges: [new Map(), new WeakMap()] };
   if (!node.foot) return bottomOf(node, p, node.body);
-  const { body, all, edges } = node.foot, m = matrixOf(p, 0, 0); if (p.clip !== undefined && !edges.has(p)) edges.set(p, edgeOf(p)); // a window that opens changes only its own edge
-  const low = (inner) => (p.clip === undefined ? inner(m) : within(inner, edges.get(p), m)), y = low(body); if (y > -Infinity) return y;
+  const { body, all } = node.foot, m = matrixOf(p, 0, 0), edges = node.foot.edges[typeof p.clip === 'string' ? 0 : 1]; if (p.clip !== undefined && !edges.has(p.clip)) edges.set(p.clip, edgeOf(p)); // a window that opens changes only its own edge, and before and after that not even this
+  const low = (inner) => (p.clip === undefined ? inner(m) : within(inner, edges.get(p.clip), m)), y = low(body); if (y > -Infinity) return y;
   const whole = all ? low(all) : y; return whole > -Infinity ? whole : 0;
 }
 /** The lowest point of what is seen through a clip. Nothing is, if the two boxes do not meet: measured along both axes by swapping and negating them. */
@@ -386,7 +386,8 @@ function contentFoot(node, p, body) {
 const cornerOf = (p) => Math.max(0, Math.min(p.cr ?? 0, Math.abs(p.w) / 2, Math.abs(p.h) / 2));
 /** The points that others lie between, which are all that can be lowest. */
 function hull(points) {
-  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (sorted.length < 4) return sorted;
+  // Two corners above each other may differ by a rounding error, and then one of them would look like a point on the way.
+  const tidy = (v) => Math.round(v * 1e4) / 1e4, sorted = points.map(([x, y]) => [tidy(x), tidy(y)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (sorted.length < 4) return sorted;
   const half = (list) => { const out = []; for (const q of list) { while (out.length > 1 && (out.at(-1)[0] - out.at(-2)[0]) * (q[1] - out.at(-2)[1]) - (out.at(-1)[1] - out.at(-2)[1]) * (q[0] - out.at(-2)[0]) <= 1e-6) out.pop(); out.push(q); } return out.slice(0, -1); }; // no point twice, and none on a straight line
   return [...half(sorted), ...half(sorted.toReversed())];
 }
