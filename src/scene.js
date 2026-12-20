@@ -167,9 +167,13 @@ function compileElement(spec, where, ctx) {
   // One late key and no starting value: the value holds from the start, so nothing moves. A rocket stage lay on its side that way.
   for (const p of Object.keys(tracks)) {
     const keys = Object.entries(spec.k).filter(([, c]) => c?.[p] !== undefined), [[time, only]] = keys, v = only[p];
-    if (spec[p] !== undefined || keys.length > 1 || !(Number(time) > 0) || v === DEFAULTS[p]) continue;
-    const note = `${called} has "${p}" in one key only (${Number(time)}s) and no starting value, so it is ${typeof v === 'object' || String(v).length > 24 ? 'the same' : v} all the time; ${DEFAULTS[p] === undefined ? `set the "${p}" it starts with` : `set what it starts with, e.g. "${p}":${DEFAULTS[p]}`}`;
-    if (!ctx.notes.includes(note)) ctx.notes.push(note);
+    if (spec[p] !== undefined || keys.length > 1 || !(Number(time) > 0) || ctx.oneKey.has(`${where} ${p}`)) continue;
+    // Keyed to 1 without a start, a line was meant to be drawn and a shape to fade in. Other usual values do no harm.
+    const hidden = v === 1 && (p === 'trim' || (p === 'o' && !node.enter));
+    if (v === DEFAULTS[p] && !hidden) continue;
+    ctx.oneKey.add(`${where} ${p}`); // once for all copies
+    const note = `${called} has "${p}" in one key only (${Number(time)}s) and no starting value, so it is ${typeof v === 'object' || String(v).length > 24 ? 'the same' : v} all the time; ${DEFAULTS[p] === undefined ? `set the "${p}" it starts with` : `set what it starts with, e.g. "${p}":${hidden ? 0 : DEFAULTS[p]}`}`;
+    ctx.notes.push(note);
   }
   if ([node.enter, node.exit].some((q) => q?.name === 'draw') && type !== 'line' && (['text', 'group', 'use'].includes(type) || (spec.stroke === undefined && !tracks.stroke && !(ctx.stroked && spec.fill === undefined)))) {
     ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} uses "draw", which only works on lines and on shapes with a stroke`);
@@ -283,11 +287,11 @@ const REP = ['n', 'x', 'y', 'cols', 'rot', 's', 'at', 'jit'];
 const toss = (fly, side, slow) => ({ toss: [side, slow], flight: planFly(fly, side, slow) });
 const scatters = (node) => (node.fly ? node.fly.spread !== 0 : Boolean(node.children?.some(scatters)));
 /** The same element with everything in it that is thrown at random thrown in another way. */
-function throwAgain(node, i) {
+function throwAgain(node, i, level = 0) {
   if (!scatters(node)) return node;
-  if (!node.fly) return { ...node, children: node.children.map((c) => throwAgain(c, i)) };
+  if (!node.fly) return { ...node, children: node.children.map((c) => throwAgain(c, i, level + (node.rep ? 1 : 0))) };
   const [side, slow] = node.toss ?? [0.5, 0];
-  return { ...node, ...toss(node.fly, (side + i * 0.5698402910) % 1, (slow + i * 0.7548776662) % 1) };
+  return { ...node, ...toss(node.fly, (side + i * [0.5698402910, 0.7320508076, 0.4142135624, 0.2360679775][level % 4]) % 1, (slow + i * [0.7548776662, 0.6457513111, 0.3166247904, 0.6055512755][level % 4]) % 1) };
 }
 function repeat(nodes, rep, where, ctx) {
   const { n, x = 0, y = 0, cols, rot = 0, s = 1, at = 0, jit = [] } = rep || {};
@@ -301,7 +305,7 @@ function repeat(nodes, rep, where, ctx) {
   // its own, or confetti written as one element per colour would fall in identical clumps.
   const own = jit.some(Boolean) || nodes.some((node) => node.fly) ? (ctx.scatters = (ctx.scatters ?? -1) + 1) : 0;
   const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + (salt + own * 4) * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
-  const bursts = nodes.map(scatters);
+  const bursts = nodes.map((node) => n * node.weight <= LIMITS.shapes && scatters(node)); // what is too much is refused below, not copied first
   return Array.from({ length: n }, (_, i) => {
     let node = nodes[i % nodes.length];
     if (i && bursts[i % nodes.length] && !node.fly) node = throwAgain(node, i); // three fireworks are not three times the same one
@@ -348,13 +352,15 @@ function planScenes({ scenes, audio, dur, cam, fps }, problems) {
 }
 
 /** Each scene is a group with a background, its own clock, and a preset that brings it in over the one before. */
-function compileCam(input, nodes, [W, H], where, problems) {
+function compileCam(input, nodes, [W, H], where, { problems, notes }) {
   const camBase = { x: W / 2, y: H / 2, s: 1, rot: 0, f: 1 };
   const { k: camKeys, osc: camOsc, follow, ...camSpec } = input || {};
   for (const p of Object.keys(camSpec)) if (!(p in camBase)) problems.push(`${where}: unknown property "${p}"; use x, y, s, rot, follow, f, k, osc`);
     else if (badNumber(p, camSpec[p])) problems.push(`${where}.${p} ${badNumber(p, camSpec[p])}`);
   const target = follow === undefined ? undefined : findPath(nodes, follow);
   if (follow !== undefined && !target) problems.push(`${where}.follow: no element with id "${follow}"`);
+  const glide = Object.keys(camKeys ?? {}).filter((t) => camKeys[t]?.f !== undefined);
+  if (target && camSpec.f === undefined && glide.length === 1 && Number(glide[0]) > 0 && camKeys[glide[0]].f !== 0) notes.push(`${where} has "f" in one key only (${Number(glide[0])}s), so it follows "${follow}" from the start; to glide there, key "f":0 where the move begins`);
   const cam = { last: Math.max(0, ...Object.keys(camKeys ?? {}).map(Number).filter(Number.isFinite)), spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, f: undefined, ...camSpec }, camKeys, where, problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, where, problems) };
   return { W, H, cam, target };
 }
@@ -370,7 +376,7 @@ function compileScenes({ list }, shared, [W, H], ctx) {
     const back = compileElement({ t: 'rect', depth: 0, ...(slides && { at: start, show, in: `fade 0 ${length}` }), x: W / 2, y: H / 2, w: W, h: H, ...(bg && typeof bg === 'object' ? { k: Object.fromEntries(Object.entries(bg).map(([t, fill]) => [t, { fill }])) } : { fill: bg }) }, `${where}.bg`, ctx);
     if (!node || !back) return [];
     if (scene.bg === undefined) back.tracks.fill = (t) => shared(start + t); // one background behind several scenes keeps running
-    if (scene.cam !== undefined) node.camera = compileCam(scene.cam, node.children, [W, H], `${where}.cam`, ctx.problems);
+    if (scene.cam !== undefined) node.camera = compileCam(scene.cam, node.children, [W, H], `${where}.cam`, ctx);
     back.span = { from: start, length: scene.dur };
     if (!slides) { node.children.unshift(back); node.weight++; }
     return [...(slides ? [back] : []), Object.assign(node, { middle: [W / 2, H / 2], length: scene.dur, back })];
@@ -396,7 +402,7 @@ export function compileScene(input) {
   checkAudio(audio, problems);
   const defs = input.defs || {}, compiled = {}, active = new Set();
   const ctx = {
-    problems, defs, notes: [], dur,
+    problems, defs, notes: [], oneKey: new Set(), dur,
     resolveDef(ref, where) {
       if (active.has(ref)) { problems.push(`${where}: def "${ref}" uses itself`); return []; }
       if (!compiled[ref]) { active.add(ref); compiled[ref] = compileList(defs[ref], `defs.${ref}`, ctx); active.delete(ref); }
@@ -406,13 +412,14 @@ export function compileScene(input) {
   const bg = input.bg ?? '#000';
   if (typeof bg !== 'object' && badValue('fill', bg)) problems.push(`bg ${badValue('fill', bg)}`);
   const bgTrack = (typeof bg === 'object' && Object.keys(bg).length ? buildTracks({}, Object.fromEntries(Object.entries(bg).map(([t, v]) => [t, { fill: v }])), 'bg', problems, new Set(['fill'])).fill : undefined) ?? (() => (typeof bg === 'string' ? bg : '#000'));
+  if (bg && typeof bg === 'object' && Object.keys(bg).length === 1 && Number(Object.keys(bg)[0]) > 0) ctx.notes.push(`bg has one key only (${Number(Object.keys(bg)[0])}s), so it has that colour all the time; add the one it starts with as "0"`);
   const nodes = plan ? [...compileScenes(plan, bgTrack, [W, H], ctx), ...compileList(input.el ?? [], 'el', ctx)] : compileList(input.el, 'el', ctx);
   const shapes = weigh(nodes);
   if (shapes > LIMITS.shapes) problems.push(`scene draws ${shapes} shapes, above the limit of ${LIMITS.shapes}; use smaller rep counts`);
   const ids = new Set();
   for (const { spec } of nodes) if (spec.id) { if (ids.has(spec.id)) problems.push(`duplicate id "${spec.id}"`); ids.add(spec.id); }
 
-  const { cam, target } = compileCam(input.cam, nodes, [W, H], 'cam', problems);
+  const { cam, target } = compileCam(input.cam, nodes, [W, H], 'cam', ctx);
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, shapes, cam, bgTrack, target };
@@ -969,6 +976,7 @@ function audit(scene) {
   // Looks are at most 0.13 s apart up to 40 s, so a note does not depend on how long the rest of the video is.
   const { W, H, dur } = scene, samples = Math.max(60, Math.ceil(Math.min(300, dur * 7.5, 60_000 / scene.shapes))), clipped = new Map(), overlaps = new Map(), seen = new Set();
   // A title "Pulse One" and the same words on the watch below it: then the place in the scene tells which is meant.
+  const symbol = (x) => !/[\p{L}\p{N}]{2}/u.test(x.text);
   const short = (x) => (x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24), places = new Map();
   const name = (x) => `"${short(x)}"${places.get(short(x))?.size > 1 ? ` (${x.node.where})` : ''}`;
   for (let i = 0; i < samples; i++) {
@@ -979,16 +987,16 @@ function audit(scene) {
     for (const x of texts) {
       for (const words of [short(x), x.text.slice(0, 24)]) places.set(words, (places.get(words) ?? new Set()).add(x.node.where));
       if (x.box[2] < 0 || x.box[3] < 0 || x.box[0] > W || x.box[1] > H) continue; // waiting off stage is fine
-      const over = Math.max(-x.box[0], -x.box[1], x.box[2] - W, x.box[3] - H), c = clipped.get(x.node) ?? { seen: 0, cut: 0, worst: 0, x, fits: true };
+      const over = Math.max(-x.box[0], -x.box[1], x.box[2] - W, x.box[3] - H), c = clipped.get(x.node) ?? { seen: 0, cut: 0, worst: 0, x, fits: true, eyes: new Map() };
       c.seen++;
       c.fits &&= x.box[2] - x.box[0] < W * 0.98 && x.box[3] - x.box[1] < H * 0.98;
-      if (over > 2) { c.cut++; c.worst = Math.max(c.worst, over); }
+      if (over > 2) { const eye = String(x.eye?.map((v) => v.toFixed(2))); c.eyes.set(eye, (c.eyes.get(eye) ?? 0) + 1); c.cut++; c.worst = Math.max(c.worst, over); }
       clipped.set(x.node, c);
     }
     for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) {
       const p = texts[a], q = texts[b];
       if (p.part !== q.part && p.part && q.part) continue; // one scene replacing another
-      if (p.loose && q.loose && p.loose !== q.loose && p.loose.where === q.loose.where) continue; // symbols scattered at random are not read
+      if (symbol(p) && symbol(q) && p.loose && q.loose && p.loose !== q.loose && p.loose.where === q.loose.where) continue; // symbols scattered at random are not read
       if (p.text === q.text) continue; // stacking the same words is a deliberate effect
       const w = Math.min(p.box[2], q.box[2]) - Math.max(p.box[0], q.box[0]), h = Math.min(p.box[3], q.box[3]) - Math.max(p.box[1], q.box[1]);
       // Measured against one line, because lines that run into each other cannot be read however many there are.
@@ -1002,8 +1010,8 @@ function audit(scene) {
   for (const t of ownMoments(scene, seen)) { const canvas = [W, H]; canvas.seen = seen; renderSvg(scene, t, 1, canvas); }
   const out = [];
   // When the camera glides past a text that would fit, a smaller size does not help.
-  const passed = [], gliding = ({ node, view = scene }) => node.spec.depth !== 0 && Boolean(view.target || ['x', 'y', 's'].some((k) => view.cam.tracks[k]));
-  for (const { seen: n, cut, worst, x, fits } of clipped.values()) if (cut >= n / 2) fits && gliding(x) ? passed.push(name(x)) : out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
+  const passed = [], gliding = (eyes, cut) => Math.max(...eyes.values()) <= cut / 2; // else the camera stood still for most of that time
+  for (const { seen: n, cut, worst, x, fits, eyes } of clipped.values()) if (cut >= n / 2) fits && gliding(eyes, cut) ? passed.push(name(x)) : out.push(`text ${name(x)} runs ${Math.round(worst)}px past the frame edge; reduce size, set wrap or move it`);
   if (passed.length) out.push(`${passed.length > 1 ? 'texts' : 'text'} ${passed.slice(0, 6).join(', ')} ${passed.length > 6 ? `and ${passed.length - 6} more ` : ''}${passed.length > 1 ? 'are' : 'is'} cut off by the frame edge most of the time, because the camera is moving past; let it arrive first and rest there (key the same x and y twice), or show the text later`);
   for (const o of overlaps.values()) if (o.count > 1 && (o.count * dur) / samples > 0.3) out.push(`texts ${name(o.p)} and ${name(o.q)} overlap from about ${o.from.toFixed(1)}s`);
   // Copies made by rep or use share one original, which counts as shown when any copy is. Children
@@ -1029,10 +1037,12 @@ function tailOf(node, t, parent, canvas, camera, colours, lead, pad) {
   if (isWaiting(node, t, lead)) return null;
   const lt = localTime(spec, t, lead), p = propsAt(node, lt, lead), length = Math.min(node.trail, lt);
   if (length < 1e-3 || !applyPresets(p, node.enter, node.exit, lt) || p.o <= 0.01) return null;
-  const size = bounds(node, p, [1, 0, 0, 1, 0, 0]), thick = size && Math.max(0.5, ((node.type === 'line' ? p.sw : Math.min(size[2] - size[0], size[3] - size[1])) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy)));
-  if (!size) return null;
-  const way = Array.from({ length: 9 }, (_, i) => propsAt(node, lt - (length * i) / 8, lead)), [now] = way, left = [], right = [];
-  const line = way.map((q) => [p.x + p.px + q.x - now.x, p.y + p.py + q.y - now.y]);
+  const size = bounds(node, p, [1, 0, 0, 1, 0, 0]); if (!size) return null;
+  const thick = ((node.type === 'line' ? p.sw : Math.min(size[2] - size[0], size[3] - size[1])) / 2) * Math.min(Math.abs(p.s * p.sx), Math.abs(p.s * p.sy));
+  if (!(thick > 0.1)) return null; // it has shrunk to nothing
+  const mid = [(size[0] + size[2]) / 2, (size[1] + size[3]) / 2], middle = (q) => { if (node.middle) [q.px, q.py] = node.middle; const m = matrixOf(q); return [m[0] * mid[0] + m[2] * mid[1] + m[4], m[1] * mid[0] + m[3] * mid[1] + m[5]]; };
+  const way = Array.from({ length: 9 }, (_, i) => propsAt(node, lt - (length * i) / 8, lead)).map(middle), [now] = way, left = [], right = [], [hx, hy] = middle(p);
+  const line = way.map(([x, y]) => [hx + x - now[0], hy + y - now[1]]);
   if (line.some(([x, y]) => !(Math.abs(x) < FAR && Math.abs(y) < FAR))) return null;
   for (let i = 0, nx = 0, ny = 0; i < 8; i++) {
     const [x, y] = line[i], [ax, ay] = line[Math.max(0, i - 1)], [bx, by] = line[i + 1], d = Math.hypot(ax - bx, ay - by), w = thick * (1 - i / 8);
@@ -1044,7 +1054,7 @@ function tailOf(node, t, parent, canvas, camera, colours, lead, pad) {
   const box = pts.reduce((b, [x, y]) => union(b, [x, y, x, y]), undefined);
   if (!onScreen(box, mul(parent, m), canvas, pad)) return null;
   const paints = [p.fill, p.stroke, colours.fill, colours.stroke].find((c) => c !== undefined && !/^\s*none\s*$/i.test(c)) ?? '#fff';
-  const path = `<path d="M${pts.map(([x, y]) => `${num(x)} ${num(y)}`).join('L')}Z" fill="${ink(paintParts(paints).find((c) => parseColor(c)) ?? '#fff')}" opacity="${num(p.o * 0.5)}"/>`;
+  const path = `<path d="M${pts.map(([x, y]) => `${num(x)} ${num(y)}`).join('L')}Z" fill="${ink(paintParts(paints).find((c) => parseColor(c)) ?? '#fff')}" fill-opacity="${num(p.o * 0.5)}"/>`; // not opacity, which would cost a layer for each
   return { svg: cam?.tf ? `<g transform="${cam.tf}">${path}</g>` : path, box: mapBox(box, m) };
 }
 function isWaiting({ spec, thrown }, t, lead) {
@@ -1077,10 +1087,10 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad) {
     const passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke, sw: own('sw'), dash: own('dash'), cap: own('cap') };
     // A child just outside the frame still matters when this group's glow, blur or shadow reaches in.
     const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
-    const { part, loose, view } = canvas, moved = node.camera && cameraFor(node.camera, lt);
-    if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; if (node.loose) canvas.loose = node; if (node.camera) canvas.view = node.camera; }
+    const { part, loose, eye } = canvas, moved = node.camera && cameraFor(node.camera, lt);
+    if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; if (node.loose) canvas.loose = node; canvas.eye = cam?.m ?? eye; }
     for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, moved, passed, inside, reach); if (r) { inner += r.svg; box = union(box, r.box); } }
-    canvas.alpha = alpha; canvas.part = part; canvas.loose = loose; canvas.view = view;
+    canvas.alpha = alpha; canvas.part = part; canvas.loose = loose; canvas.eye = eye;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
     if (p.fill === undefined && p.stroke === undefined) {
@@ -1098,7 +1108,7 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad) {
       const showing = !node.pieces || applyPresets(q, node.enter, node.exit, lt, (node.pieces.length / 2) * node.stagger);
       const lines = wrapText(p.text, p).length, trimmed = [box[0] + p.size * 0.35, box[1] + p.size * (0.35 + 0.2), box[2] - p.size * 0.35, box[3] - p.size * (0.35 + 0.2)];
       const r = { ...DEFAULTS }, whole = !node.pieces || [0, node.pieces.length - 1].every((i) => applyPresets(r, node.enter, node.exit, lt, i * node.stagger));
-      if (lines && showing) canvas.texts.push({ node, lines, whole: whole && r.o > 0.95, part: canvas.part, loose: canvas.loose, view: canvas.view, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
+      if (lines && showing) canvas.texts.push({ node, lines, whole: whole && r.o > 0.95, part: canvas.part, loose: canvas.loose, eye: cam?.m ?? canvas.eye, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
     }
     if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
     if (!onScreen(grow(box, effectReach(p)), full, canvas, pad)) return null;

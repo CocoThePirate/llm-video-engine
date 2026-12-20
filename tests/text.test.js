@@ -94,6 +94,13 @@ test('warnings cover nested text, overlaps and elements that never show, without
     const cut = compileScene(scene).warnings.filter((n) => /frame edge/.test(n)); assert.equal(cut.length, 1); assert.match(cut[0], /^texts "stop1", "stop2" are cut off by the frame edge most of the time, because the camera is moving past/);
   }
   assert.deepEqual(compileScene(stops({}, rest)).warnings, []); assert.match(compileScene(stops({ text: 'Far too many words for one line of this size', size: 90 }, rest)).warnings[0], /runs \d+px past the frame edge; reduce size/);
+  // A camera that stands still while the text is cut off is not the cause.
+  const label = (cam, more) => compileScene({ dur: 10, cam, el: [{ t: 'circle', id: 'dot', r: 5, x: 640, y: 360 }, text({ id: 'label', text: 'Population', x: 1230, out: 'fade 5.5 0.4', ...more })] }).warnings.filter((n) => /frame edge/.test(n)).join();
+  for (const cam of [{ k: { 0: { x: 640 }, 6: { x: 640 }, 8: { x: 2000 }, 10: { x: 2000 } } }, { k: { 8: { s: 1 }, 10: { s: 2 } } }, { k: { 0: { x: 640 }, 5: { x: 640 } } }, { follow: 'dot' }]) assert.match(label(cam), /"label" runs \d+px past the frame edge; reduce size/, JSON.stringify(cam));
+  assert.match(compileScene({ dur: 6, cam: glide, el: [{ t: 'group', depth: 0, el: [text({ id: 'hud', text: 'Population', x: 1230 })] }] }).warnings.join(), /"hud" runs/);
+  // Words scattered at random are still read, symbols are not.
+  const cloud = (words) => warn([{ t: 'text', size: 60, x: 640, y: 360, rep: { jit: [200, 60], vals: { text: words } } }]);
+  assert.match(cloud(['Faster', 'Cheaper', 'Simpler', 'Local', 'Private', 'Open', 'Smooth', 'Small']), /overlap/); assert.equal(cloud(['★', '♥', '●', '☀️', '★', '♥', '●', '★']), '');
   // The same words twice: the note says which of them it means.
   const title = text({ id: 'title', text: 'Pulse One', y: 100 }), on = (words, y) => ({ t: 'text', text: words, y }), watch = { t: 'group', id: 'watch', x: 640, y: 400, el: [on('10:09', 0), on('Pulse One', 12)] };
   assert.equal(warn([title, watch]), 'texts "10:09" and "Pulse One" (el[1](watch).el[1]) overlap from about 0.0s');

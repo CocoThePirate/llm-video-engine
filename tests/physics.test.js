@@ -49,6 +49,9 @@ test('thrown copies in groups: hidden before the group starts, no support for a 
   assert.equal(new Set(spots({ t: 'group', x: 300, y: 300, el: [burst], rep: { n: 3 } })).size, 36);
   assert.equal(new Set(spots({ t: 'group', x: 640, y: 360, el: [{ ...burst, rep: undefined }], rep: { n: 5 } })).size, 5);
   assert.equal(new Set(spots({ t: 'group', el: [{ t: 'circle', r: 4, fly: { speed: 300, angle: -60 } }], x: 300, y: 300, rep: { n: 3, x: 200 } })).size, 1, 'without spread every player throws the same way');
+  const grid = compile({ t: 'group', rep: { n: 3, y: 150 }, el: [{ t: 'group', x: 200, y: 200, rep: { n: 3, x: 300 }, el: [{ ...burst, rep: { n: 6 } }] }] }).svgAt(0.2), each = [...grid.matchAll(/translate\(([-\d.]+) ([-\d.]+)\)(?=[^<]*><circle)/g)].map((m) => m.slice(1).join());
+  assert.equal(new Set(each).size, 54, 'nine different bursts'); const began = performance.now();
+  assert.throws(() => compile({ t: 'group', rep: { n: 200 }, el: [{ t: 'group', rep: { n: 200 }, el: [{ ...burst, rep: { n: 200 } }] }] }), /shapes, above the limit/); assert.ok(performance.now() - began < 1000);
   // Symbols thrown from one point lie over each other at first. Labels that do are still reported.
   const hearts = { t: 'text', text: 'x', size: 40, x: 640, y: 500, rep: { n: 12, vals: { text: ['★', '♥', '●'] } } };
   assert.deepEqual(compile({ ...hearts, fly: { speed: 900, spread: 70 } }).warnings, []); assert.match(compile(hearts).warnings.join(), /overlap/);
@@ -56,7 +59,7 @@ test('thrown copies in groups: hidden before the group starts, no support for a 
 
 test('a trail follows what is thrown, from its start until it has left the picture', () => {
   const at = (more, t, fly) => compileScene({ dur: 6, el: [{ t: 'circle', r: 10, x: 640, y: 600, fill: '#f80', fly: { speed: 500, angle: 0, g: 0, ...fly }, ...more }] }).svgAt(t);
-  const tail = (svg) => [...svg.matchAll(/<path d="M([^"]+)Z" fill="#f80" opacity="([\d.]+)"/g)].map((m) => ({ x: m[1].split('L').map((p) => Number(p.split(' ')[0])), y: m[1].split('L').map((p) => Number(p.split(' ')[1])), o: Number(m[2]) }));
+  const tail = (svg) => [...svg.matchAll(/<path d="M([^"]+)Z" fill="#f80" fill-opacity="([\d.]+)"/g)].map((m) => ({ x: m[1].split('L').map((p) => Number(p.split(' ')[0])), y: m[1].split('L').map((p) => Number(p.split(' ')[1])), o: Number(m[2]) }));
   assert.deepEqual(tail(at({}, 1)), []); assert.deepEqual(tail(at({}, 0, { trail: 0.2 })), [], 'nothing behind it yet');
   const [t1] = tail(at({}, 1, { trail: 0.2 })); assert.ok(Math.abs(Math.max(...t1.x) - 1140) < 0.01 && Math.abs(Math.min(...t1.x) - 1040) < 0.01 && Math.max(...t1.y) === 610 && Math.min(...t1.y) === 590 && t1.o === 0.5);
   const [t2] = tail(at({}, 0.1, { trail: 0.2 })); assert.ok(Math.abs(Math.min(...t2.x) - 640) < 0.01, 'not longer than the way so far');
@@ -65,7 +68,7 @@ test('a trail follows what is thrown, from its start until it has left the pictu
   assert.deepEqual(tail(at({ at: 2, rep: { n: 5 } }, 1.9, { trail: 0.2 })), []); assert.equal(tail(at({ at: 2, rep: { n: 5 } }, 2.4, { trail: 0.2, spread: 360 })).length, 5);
   // Every kind of element can have one, also a group and a hollow line, in a camera view and inside a glowing group.
   for (const el of [{ t: 'text', text: 'x' }, { t: 'line', pts: [[0, 0], [20, 0]], stroke: '#0f0' }, { t: 'path', d: 'star 5 20 9', fill: 'lin 90 #f00 #00f' }, { t: 'group', el: [{ t: 'rect', w: 9, h: 9 }] }]) {
-    const svg = compileScene({ dur: 3, cam: { x: 700, s: 1.2 }, el: [{ t: 'group', glow: '10 #fff', o: 0.8, el: [{ x: 500, y: 300, ...el, fly: { speed: 300, trail: 0.2 } }] }] }).svgAt(0.5); assert.match(svg, /Z" fill="#[0-9a-f]+" opacity="0\.5"/, el.t); assert.doesNotMatch(svg, /NaN|undefined/);
+    const svg = compileScene({ dur: 3, cam: { x: 700, s: 1.2 }, el: [{ t: 'group', glow: '10 #fff', o: 0.8, el: [{ x: 500, y: 300, ...el, fly: { speed: 300, trail: 0.2 } }] }] }).svgAt(0.5); assert.match(svg, /Z" fill="#[0-9a-f]+" fill-opacity="0\.5"/, el.t); assert.doesNotMatch(svg, /NaN|undefined/);
   }
   // Beside fly or inside it, and on anything else that moves: by keys, along a path, falling.
   assert.equal(at({ trail: 0.2 }, 1), at({}, 1, { trail: 0.2 }));
@@ -76,6 +79,11 @@ test('a trail follows what is thrown, from its start until it has left the pictu
   assert.deepEqual(xs(moving({ y: 300, at: 1, k: { 0: { x: 100 }, 2: { x: 900, e: 'lin' } } }, 0.9)), []);
   assert.equal(xs(moving({ x: 400, y: 100, fall: { floor: 600 } }, 0.4)).length, 1); assert.equal(xs(moving({ along: 'M100 100H900', k: { 0: { p: 0 }, 2: { p: 1 } } }, 1)).length, 1);
   assert.deepEqual(tail(compileScene({ dur: 3, el: [{ t: 'line', pts: [[0, 0], [-200, 100]], stroke: '#f80', sw: 6, trail: 0.2, y: 300, k: { 0: { x: 300 }, 2: { x: 900, e: 'lin' } } }] }).svgAt(1)).map(({ y }) => Math.max(...y) - Math.min(...y)), [6], 'as thick as the line, not as its box');
+  // It starts at the middle of what is drawn, wherever the element's own origin is.
+  const start = (el) => { const [q] = tail(compileScene({ dur: 3, el: [{ fill: '#f80', trail: 0.2, fly: { speed: 500, angle: 0, g: 0 }, ...el }] }).svgAt(0.6)); return [Math.max(...q.x), (Math.max(...q.y) + Math.min(...q.y)) / 2].map(Math.round); };
+  assert.deepEqual(start({ t: 'group', el: [{ t: 'circle', r: 20, x: 100, y: 300 }] }), [400, 300]); assert.deepEqual(start({ t: 'path', d: 'M80 280H120V320H80Z' }), [400, 300]);
+  assert.deepEqual(start({ t: 'rect', w: 100, h: 100, py: 50, x: 100, y: 300 }), [400, 300]); assert.ok(start({ t: 'text', text: 'comet', anchor: 'l', x: 100, y: 300 })[0] > 440);
+  for (const k of [{ 0: { s: 1 }, 0.8: { s: 0 } }, { 0: { r: 10 }, 0.8: { r: 0 } }]) assert.deepEqual([0.5, 1].map((t) => tail(at({ k, rep: { n: 7 } }, t, { trail: 0.3, spread: 360, speed: 200 })).length), [7, 0], 'nothing is left of sparks that have shrunk away');
   for (const trail of [-1, 3, 'long']) assert.throws(() => at({ trail }, 0), /trail is the length|must be a number/);
   for (const trail of [-1, 3, 'long']) assert.throws(() => at({}, 0, { trail }), /trail is the length|needs numbers/);
 });

@@ -13,6 +13,12 @@ test('a property with one late key and no starting value is reported, because it
   assert.deepEqual(notes({ ...box, k: { 10: { y: 360 }, 12.5: { y: 600, rot: 80 } } }), ['"stage" has "rot" in one key only (12.5s) and no starting value, so it is 80 all the time; set what it starts with, e.g. "rot":0']);
   assert.match(notes({ ...box, k: { 5: { fill: '#f00' } } }).join(), /"fill" in one key only \(5s\).*set the "fill" it starts with$/);
   assert.equal(notes({ id: 'bars', t: 'rect', y: 360, h: 80, k: { 3: { x: 600 } }, rep: { n: 4, y: 10, vals: { w: [5, 6, 7, 8] } } }).filter((n) => /one key only/.test(n)).length, 1);
+  // Once for all copies, so that it does not push out other notes.
+  assert.equal(notes({ t: 'rect', x: 200, base: 600, w: 60, k: { 1: { h: '$v' } }, rep: { x: 80, vals: { $v: [100, 200, 300, 400, 500] } } }).length, 1);
+  assert.match(notes({ t: 'line', pts: [[0, 0], [900, 0]], y: 99, k: { 2: { trim: 1 } } }).join(), /"trim" in one key only .*e\.g\. "trim":0$/); assert.match(notes({ ...box, k: { 2: { o: 1 } } }).join(), /"o" in one key only .*e\.g\. "o":0$/);
+  const top = (more) => compileScene({ dur: 9, el: [box], ...more }).warnings;
+  assert.match(top({ cam: { follow: 'stage', k: { 7: { f: 1, s: 3 } } } }).join(), /cam has "f" in one key only \(7s\), so it follows "stage" from the start/); assert.deepEqual(top({ cam: { follow: 'stage', k: { 5: { f: 0 }, 7: { f: 1 } } } }), []);
+  assert.match(top({ bg: { 2: '#f00' } }).join(), /bg has one key only/); for (const bg of ['#f00', { 0: '#f00' }, { 0: '#000', 2: '#f00' }]) assert.deepEqual(top({ bg }), []);
   for (const more of [{ rot: 0, k: { 12: { rot: 80 } } }, { k: { 0: { rot: 80 } } }, { k: { 3: { o: 0 }, 3.4: { o: 1 } } }, { k: { 1: { y: 300, s: 1 } } }, { osc: { rot: [5, 2] } }]) assert.deepEqual(notes({ ...box, ...more }), [], JSON.stringify(more));
 });
 
