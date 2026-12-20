@@ -19,6 +19,16 @@ test('every scattered element has its own pattern, the same in every render', ()
   assert.equal(pair.split('<circle').length - 1, 18);
 });
 
+test('falling copies start at their own heights and share one floor', () => {
+  const ball = { t: 'circle', r: 20, x: 200, y: 200, fall: { floor: 600, bounce: 0.4 } };
+  const ys = (rep, t) => [...compileScene({ dur: 6, size: [1280, 720], el: [{ ...ball, rep }] }).svgAt(t).matchAll(/<g transform="translate\([-\d.]+ ([-\d.]+)\)"><g transform="translate\([-\d.]+ ([-\d.]+)\)/g)].map((m) => Math.round(Number(m[1]) + Number(m[2])));
+  for (const rep of [{ n: 3, x: 60, y: 50 }, { n: 6, jit: [150, 80] }, { n: 6, x: 60, cols: 3, y: 40, at: 0.2 }]) {
+    assert.ok(new Set(ys(rep, 0)).size > 1, `${JSON.stringify(rep)} starts at ${ys(rep, 0)}`);
+    assert.deepEqual(new Set(ys(rep, 5.9)), new Set([580]), `${JSON.stringify(rep)} rests at ${ys(rep, 5.9)}`);
+  }
+  assert.deepEqual(ys({ n: 3, x: 60, y: 50 }, 0), [200, 250, 300]);
+});
+
 test('with n, shorter lists of values repeat; without it they must match', () => {
   const fills = (rep) => [...make([{ t: 'circle', r: 9, x: 99, y: 99, rep }]).svgAt(0).matchAll(/<circle[^>]*fill="([^"]*)"/g)].map((m) => m[1]);
   assert.deepEqual(fills({ n: 5, x: 50, vals: { fill: ['#f00', '#0f0'] } }), ['#f00', '#0f0', '#f00', '#0f0', '#f00']);

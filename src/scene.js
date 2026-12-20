@@ -178,7 +178,7 @@ function compileElement(spec, where, ctx) {
   if (spec.fall !== undefined) {
     const fall = parseFall(spec.fall, name, problems);
     if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
-    if (fall && ready && !problems.length) { const p = propsAt(node, 0); node.fall = planFall(fall, p.y + bottomOf(node, p)); }
+    if (fall && ready && !problems.length) { const p = propsAt(node, 0), start = p.y + bottomOf(node, p); node.fallFrom = (dy) => planFall(fall, start + dy); node.fall = node.fallFrom(0); }
   }
   // A group placed by its children alone has its origin in the frame's corner. Scaling or turning it on
   // entry about that corner would make it fly across the screen, so it uses its children's middle.
@@ -262,11 +262,14 @@ function repeat(nodes, rep, where, ctx) {
   const own = jit.some(Boolean) ? (ctx.scatters = (ctx.scatters ?? -1) + 1) : 0;
   const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + (salt + own * 4) * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
   return Array.from({ length: n }, (_, i) => {
-    const node = nodes[i % nodes.length];
+    let node = nodes[i % nodes.length];
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
+    let dy = row * y + (jit[1] || 0) * rand(i, 2);
+    // Falling copies start at different heights but share one floor.
+    if (node.fallFrom && dy && !rot && s === 1) { node = { ...node, fall: node.fallFrom(dy) }; dy = 0; }
     return {
       type: 'group', rep: true, tracks: {}, osc: [], children: [node], where: node.where, weight: node.weight,
-      spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i + (jit[2] || 0) * (rand(i, 3) + 1) / 2, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: row * y + (jit[1] || 0) * rand(i, 2) },
+      spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i + (jit[2] || 0) * (rand(i, 3) + 1) / 2, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: dy },
     };
   });
 }

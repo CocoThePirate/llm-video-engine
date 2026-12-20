@@ -20,17 +20,17 @@ const pick = (a) => a[Math.floor(rnd() * a.length)], between = (a, b) => Math.ro
 
 const junk = [null, true, -1, 0, 1e9, -1e9, 0.0001, '', 'x', '#f00', 'lin', 'lin 90', 'lin x #f00 #00f', 'pop', 'pop 1 0', 'grow 0', [], [1], [1, 2], [[1, 2]], [null], {}, { a: 1 }, 'M0 0', 'star 0 0', 'circle -5', '{n}', '1 2 3 #000', '__proto__'];
 const props = 'x y s o rot spin fill stroke sw glow shadow blur trim dash in out fall rep along p n k osc at loop show depth d pts text size font weight wrap split stagger anchor el ref r w h cr id cam follow bg mblur'.split(' ');
-const colour = () => pick(['#f80', '#123456', '#0f08', 'none', 'lin 90 #f00 #00f', 'rad #fff #000', 'rgba(10, 20, 30, 0.5)']);
+const colour = () => pick(['#f80', '#123456', '#0f08', 'none', 'lin 90 #f00 #00f', 'rad #fff #000', 'rgba(10, 20, 30, 0.5)', 'rad #ff0 none', 'lin 0 #f00 none #00f', 'hsl(120deg 100% 40% / 50%)']);
 const preset = () => `${pick('fade pop rise drop left right zoom spin blur grow draw type'.split(' '))} ${between(0, 3)} ${between(0, 1.5)}`;
 // Values that usually make sense, so most scenes get as far as drawing.
 const sensible = {
   x: () => between(-5000, 5000), y: () => between(-5000, 5000), s: () => (rnd() < 0.2 ? between(-90, 90) : between(-3, 8)), sx: () => between(-2, 3), sy: () => between(-2, 3), rot: () => between(-720, 720), skew: () => between(-80, 80), px: () => between(-300, 300), o: () => between(0, 1),
   spin: () => between(-400, 400), fill: colour, stroke: colour, sw: () => between(0, 60), glow: () => `${between(0, 60)} ${pick(['#fff', '#f80'])}`, shadow: () => `${between(-40, 40)} ${between(-40, 40)} ${between(0, 30)} #0008`, blur: () => between(0, 60),
   trim: () => between(-0.2, 1.2), dash: () => pick(['4', '10 6', '1 2 3', '0 0']), in: preset, out: preset, fall: () => ({ floor: between(-200, 900), bounce: between(0, 0.95), squash: between(0, 0.8) }),
-  rep: () => ({ n: Math.ceil(rnd() * 12), x: between(-200, 200), rot: between(-90, 90), s: between(0.3, 1.5), at: between(0, 0.5), jit: [between(0, 900), between(0, 900), between(0, 2)], ...(rnd() < 0.3 && { n: 2, vals: pick([{ x: [between(0, 900), 5] }, { $a: [1, 2] }, { $a: ['#f80', 'x'], y: [1, 2] }]) }) }),
+  rep: () => ({ n: Math.ceil(rnd() * 12), x: between(-200, 200), rot: between(-90, 90), s: between(0.3, 1.5), at: between(0, 0.5), jit: [between(0, 900), between(0, 900), between(0, 2)], ...(rnd() < 0.3 && { n: 2, vals: pick([{ x: [between(0, 900), 5] }, { $a: [1, 2] }, { $a: ['#f80', 'x'], y: [1, 2] }]) }), ...(rnd() < 0.2 && { n: 5, vals: { fill: ['#f80', '#08f'], s: [1, 0.5, 2] } }) }),
   along: () => pick(['M0 0L400 300', 'circle 200', 'M0 0Q300 -300 600 0M50 50L80 80']), p: () => between(-0.5, 1.5), osc: () => ({ [pick(['x', 'rot', 's', 'o', 'r'])]: [between(-100, 100), between(0.1, 4), between(0, 1)] }),
   at: () => between(-2, 4), loop: () => between(0.1, 3), show: () => [between(0, 2), between(0, 5)], depth: () => between(0, 2), d: () => pick(['circle 80', 'star 5 100 45', 'heart 90', 'M0 0L200 0M0 100L200 100', 'M0 0H200V200H0ZM50 50V150H150V50Z', 'M0 0A50 50 0 1 1 10 10']),
-  pts: () => Array.from({ length: 2 + Math.floor(rnd() * 5) }, () => [between(-600, 600), between(-600, 600)]), text: () => pick(['Hi', 'two\nlines', '', ' ', '{n} of {n:2}', 'שלום', 'สวัสดี', '🎉👩‍👩‍👧', 'a "quoted" <b>&', '$a', '$a and $b']), size: () => between(0, 400),
+  pts: () => Array.from({ length: 2 + Math.floor(rnd() * 5) }, () => [between(-600, 600), between(-600, 600)]), text: () => pick(['Hi', 'two\nlines', '', ' ', '{n} of {n:2}', 'שלום', 'สวัสดี', '🎉👩‍👩‍👧', 'a "quoted" <b>&', '$a', '$a and $b', '★ Top ✓', 'Wi\u2011Fi ⅓ cup', '日本 10 個', 'a → b 🎉']), size: () => between(0, 400),
   font: () => pick(['sans', 'serif', 'mono', 'display']), weight: () => between(100, 900), italic: () => true, wrap: () => between(1, 900), split: () => pick(['char', 'word']), stagger: () => between(0, 0.5), anchor: () => pick(['l', 'c', 'r']), ls: () => between(-20, 40),
   r: () => between(-5, 900), w: () => between(-5, 3000), h: () => between(-5, 2000), cr: () => between(0, 400), base: () => between(0, 900), n: () => between(-1e6, 1e6), mblur: () => between(0, 1),
 };
