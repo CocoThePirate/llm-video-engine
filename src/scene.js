@@ -384,7 +384,7 @@ export function compileScene(input) {
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, shapes, cam, bgTrack, target };
-  return { W, H, fps, dur, frames: scene.frames, shapes, audio, mblur, cuts: (plan?.list ?? []).filter((s) => s.start > 0 && !s.length).map((s) => s.start), textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...shortBackdrops(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, shapes, audio, mblur, parts: (plan?.list ?? []).map((s) => ({ start: s.start, dur: s.scene.dur, length: s.length })), cuts: (plan?.list ?? []).filter((s) => s.start > 0 && !s.length).map((s) => s.start), textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...shortBackdrops(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 // "{n}" shows the animated number n; "{n:1}" keeps one decimal.

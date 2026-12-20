@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { Resvg } from '@resvg/resvg-js';
 import { compileScene } from '../src/scene.js';
 import { hardToRead } from '../src/readable.js';
+import { previewTimes } from '../src/pipeline.js';
 
 const size = [640, 360], make = (scenes, top) => compileScene({ size, scenes, ...top });
 const pixel = async (scene, t, x, y) => { const px = new Resvg(scene.svgAt(t), { font: { loadSystemFonts: false } }).render().pixels; await new Promise((r) => setImmediate(r)); return [...px.slice((y * 640 + x) * 4, (y * 640 + x) * 4 + 3)]; };
@@ -96,6 +97,16 @@ test('ground that ends where the camera goes is reported', () => {
   assert.match(make([{ dur: 1 }, { dur: 2, cam: pan, el: [ground()] }]).warnings.join(), /^"ground" ends inside the picture at 1\.\ds/);
   for (const [el, cam] of [[ground({ w: 1400 }), pan], [ground(), undefined], [ground(), { k: { 0: { s: 1 }, 2: { s: 3 } } }], [ground({ depth: 0 }), pan], // wide enough, no camera, zooming in, pinned
     [{ t: 'rect', x: 320, y: 180, w: 500, h: 300, fill: '#fff' }, { k: { 0: { s: 1 }, 2: { x: 500, s: 2 } } }], [{ t: 'rect', x: 320, y: 180, w: 660, h: 60, fill: '#fff' }, pan]]) assert.deepEqual(notes(el, cam), [], JSON.stringify([el, cam])); // a card and a band are things of their own
+});
+
+test('a preview shows every scene, after its transition', () => {
+  assert.deepEqual(previewTimes(compileScene({ dur: 6, el: [] })), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]);
+  for (const n of [2, 4, 5, 12]) {
+    const s = make(Array.from({ length: n }, (_, i) => ({ dur: i % 2 ? 0.8 : 6, in: 'fade 0.7' }))), times = previewTimes(s);
+    assert.equal(times.length, n <= 4 ? 2 * n : n);
+    for (const p of s.parts) assert.ok(times.some((t) => t >= p.start + p.length && t < p.start + p.dur), `${n} scenes, the one at ${p.start}s`);
+  }
+  const many = previewTimes(make(Array.from({ length: 40 }, () => ({ dur: 2 })))); assert.equal(many.length, 12); assert.ok(many[0] < 2 && many[11] > 78);
 });
 
 test('scene lengths add up exactly, so cuts come on their frame', () => {

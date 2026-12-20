@@ -149,11 +149,19 @@ async function moveInto(tmp, out, notes) {
   }
 }
 
+/** Six moments of the video; with several scenes, one or two of each (at most 12), once its transition is over. */
+export function previewTimes({ dur, parts }) {
+  const round = (t) => Number(t.toFixed(2));
+  if (parts.length < 2) return Array.from({ length: 6 }, (_, i) => round((dur * (i + 0.5)) / 6));
+  const shown = parts.length <= 12 ? parts : Array.from({ length: 12 }, (_, i) => parts[Math.round((i * (parts.length - 1)) / 11)]);
+  return shown.flatMap((p) => (parts.length <= 4 ? [0.4, 0.85] : [0.7]).map((share) => round(p.start + p.length + (p.dur - p.length) * share)));
+}
+
 /** Render a few moments into one small JPEG contact sheet (at most 720px wide). */
 export async function previewSheet(spec, { times, output } = {}) {
   const scene = compileScene(spec);
   const warnings = [...scene.warnings, ...await readingNotes(scene, 1500)];
-  const at = times ?? Array.from({ length: 6 }, (_, i) => Number(((scene.dur * (i + 0.5)) / 6).toFixed(2)));
+  const at = times ?? previewTimes(scene);
   const cols = at.length > 1 ? 2 : 1, scale = Math.min(1, 720 / cols / scene.W);
   const out = resolve(output || join(ROOT, 'output', `preview.jpg`));
   refuseFolder(out);
@@ -162,7 +170,7 @@ export async function previewSheet(spec, { times, output } = {}) {
     timeout: 60_000,
     feed: (write) => rasterize(spec, at, write, { scale, workers: Math.min(4, at.length) }),
   });
-  return { path: out, times: at, layout: 'left to right, then down', ...(warnings.length && { notes: warnings }) };
+  return { path: out, times: at, layout: 'left to right, then down', ...(!times && scene.parts.length > 12 && { shown: `12 of ${scene.parts.length} scenes; pass times to see others` }), ...(warnings.length && { notes: warnings }) };
 }
 
 /** For every hard cut, the output frames that lie between the two source pictures around it. */

@@ -75,7 +75,7 @@ server.registerTool('create_video', {
 server.registerTool('preview_video', {
   title: 'Preview scene',
   description: 'Quickly render a few moments of a scene into one small JPEG contact sheet to check composition. Returns the image path and notes about problems such as unreadable or cut off text.',
-  inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments.') },
+  inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments, or 1 to 2 from each scene.') },
 }, tool(({ scene: s, times }, signal) => job('preview', parse(s), { times }, signal)));
 
 await tidy();
