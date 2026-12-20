@@ -79,6 +79,8 @@ node src/cli.js render benchmarks/ball.json -o ball.mp4
 ]}
 ```
 
+Longer videos are made of several `scenes`, each with its own clock, background and transition; see `examples/flight.json`.
+
 ## Modes
 
 | mode | how frames are made | when to use it |

@@ -76,6 +76,14 @@ for (let id = only ?? 0; only === undefined ? Date.now() < end : id === only; id
   }
   // Everything inside one see-through, glowing and often oversized group: the layers that upset the renderer.
   if (rnd() < 0.1 && Array.isArray(scene.el)) { const wrap = { t: 'group', o: between(0.1, 0.9), s: between(0.5, 12), ...(rnd() < 0.3 && { rot: between(-180, 180) }), ...(rnd() < 0.1 && { skew: between(-60, 60) }), ...(rnd() < 0.8 ? { glow: `${between(8, 40)} #0ff` } : { blur: between(1, 20) }) }; scene.el = [{ ...wrap, el: scene.el }]; if (rnd() < 0.3) scene.size = pick([[1920, 300], [300, 1200], [720, 1280]]); changes.push(`size ${scene.size}`, `wrapped in ${JSON.stringify(wrap)}`); }
+  // The same elements as one or more scenes of a longer video. Drawn last, so other cases keep their numbers.
+  if (rnd() < 0.15 && Array.isArray(scene.el)) {
+    const { dur, bg, el, cam, ...top } = scene, way = () => (rnd() < 0.1 ? pick(junk) : `${pick('cut fade left right rise drop zoom blur pop spin'.split(' '))} ${between(0, 0.8)}`);
+    const part = () => ({ dur: between(0.3, 4), bg: rnd() < 0.2 ? { 0: '#123', 1: colour() } : colour(), el: rnd() < 0.2 ? [] : structuredClone(el), in: way(), ...(rnd() < 0.3 && { sfx: { [between(0, 3)]: 'pop' } }) });
+    for (const key of Object.keys(scene)) delete scene[key];
+    Object.assign(scene, top, { scenes: Array.from({ length: 1 + Math.floor(rnd() * 4) }, part) }, rnd() < 0.2 && { el: structuredClone(el) });
+    changes.push(`as ${scene.scenes.length} scenes: ${scene.scenes.map((s) => `${s.dur}s ${JSON.stringify(s.in)}`).join(', ')}`);
+  }
   const fault = (what) => { const f = faults.get(what) ?? { count: 0, example: `case ${id}: ${changes.join(' ')}` }; f.count++; faults.set(what, f); };
   total++;
   try {
