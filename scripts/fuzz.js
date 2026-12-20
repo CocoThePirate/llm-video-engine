@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 import { COMMON, compileScene, SceneError, TYPES } from '../src/scene.js';
-import { fontsFor } from '../src/fonts.js';
+import { fontsFor, outlineText } from '../src/fonts.js';
 import { lightGlows } from '../src/glow.js';
 import { ROOT } from '../src/pipeline.js';
 
@@ -37,6 +37,18 @@ const sensible = {
 };
 const objects = (o, out = []) => { if (o && typeof o === 'object') { out.push(o); for (const v of Object.values(o)) objects(v, out); } return out; };
 const elements = (o, out = []) => { for (const x of objects(o)) if (typeof x.t === 'string') out.push(x); return out; };
+
+/** The share of values that clearly change when text outlines and small glow pictures are used, against the plain renderer. */
+async function difference(svg) {
+  outlineText(svg); // text is replaced when it is seen a second time
+  const quick = lightGlows(outlineText(svg), 2);
+  if (quick === svg) return 0;
+  const [a, b] = [svg, quick].map((s) => new Resvg(s, { font: fontsFor(s) }).render().pixels);
+  let off = 0;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 24) off++;
+  await new Promise((r) => setImmediate(r));
+  return off / a.length;
+}
 
 const faults = new Map(), end = Date.now() + seconds * 1000;
 let total = 0, drawn = 0, rejected = 0, peak = 0;
@@ -72,6 +84,7 @@ for (let id = only ?? 0; only === undefined ? Date.now() < end : id === only; id
       const svg = c.svgAt(t, 0.1), bad = /NaN|undefined|Infinity|\[object|null/.exec(svg);
       if (bad) { fault(`"${bad[0]}" in the SVG`); break; }
       if (svg.length < 400_000) for (const s of new Set([svg, lightGlows(svg, 0.8)])) new Resvg(s, { font: id % 3 ? { loadSystemFonts: false } : fontsFor(s) }).render(); // with letters only in every third case: loading fonts is slow
+      if (id % 5 === 0 && svg.length < 200_000) { const off = await difference(c.svgAt(t, 0.25)); if (off > 0.003) fault(`looks different without the shortcuts (${off > 0.02 ? 'much' : 'a little'})`); }
     }
     drawn++;
   } catch (err) { if (err instanceof SceneError) rejected++; else fault(String(err.message).slice(0, 120)); }

@@ -49,6 +49,13 @@ test('the empty surroundings of a glow are not part of its picture', () => {
   compare(svg, 'cropped glow');
 });
 
+test('steeply skewed glows use the exact filter', () => {
+  for (const more of [{ skew: 60 }, { skew: -40 }, { rot: 45, skew: 35 }]) { const svg = scene({ t: 'circle', r: 60, glow: '14 #f80', ...more }).svgAt(1); assert.equal(lightGlows(svg), svg); }
+  for (const more of [{}, { rot: 45 }, { sx: 2 }]) compare(scene({ t: 'circle', r: 60, glow: '14 #f80', ...more }).svgAt(1), JSON.stringify(more));
+  // Mildly skewed, the soft part of the glow differs a little, which does not show.
+  compare(scene({ t: 'circle', r: 60, glow: '14 #f80', skew: 12 }).svgAt(1), 'skew 12', 20, 0.05);
+});
+
 test('small images and very many large glows use the filter, which is faster or lighter there', () => {
   const dots = (r, n) => compileScene({ dur: 2, el: [{ t: 'circle', r, x: 640, y: 360, glow: '10 #f80', rep: { n, jit: [600, 300] } }] });
   const small = dots(40, 3).svgAt(1, 0.25);

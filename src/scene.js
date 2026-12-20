@@ -475,9 +475,9 @@ function effectReach(p) {
   return pad;
 }
 
-function effects(p, defs, box, [kx, ky] = [1, 1]) {
+function effects(p, defs, box, [kx, ky] = [1, 1], exact = false) {
   let body = '', input = 'SourceGraphic';
-  const spread = (n) => { const [x, y] = [num(n * kx), num(n * ky)]; return x === y ? x : `${x} ${y}`; };
+  const spread = (n) => { const [x, y] = [num(n * kx), num(n * ky)]; return x === y && !exact ? x : `${x} ${y}`; };
   if (p.blur > 0.05) { body += `<feGaussianBlur in="${input}" stdDeviation="${spread(p.blur)}" result="b"/>`; input = 'b'; }
   if (p.glow) {
     const [size, color] = paintParts(p.glow);
@@ -552,7 +552,10 @@ const invert = (m) => { const d = m[0] * m[3] - m[1] * m[2]; return Math.abs(d) 
  */
 function layer(tf, inner, p, box, m, parent, canvas, pad, defs) {
   const see = p.o < 0.999 ? ` opacity="${num(p.o)}"` : '', reach = effectReach(p), b = mapBox(box, m), back = invert(parent);
-  const cut = filterBox(box, m, canvas, reach, pad), own = effects(p, defs, cut), limited = !own && see && reachesOut(b, canvas);
+  // The renderer blurs in screen directions, the small picture that glow.js makes in the element's own. Steeply skewed
+  // that shows, so the radius is then written as two numbers, which glow.js leaves alone.
+  const slant = Math.abs(m[0] * m[2] + m[1] * m[3]) > 0.35 * Math.hypot(m[0], m[1]) * Math.hypot(m[2], m[3]);
+  const cut = filterBox(box, m, canvas, reach, pad), own = effects(p, defs, cut, undefined, slant), limited = !own && see && reachesOut(b, canvas);
   if (!(own ? cut !== box : limited) || !back || (Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9)) return `<g transform="${tf}"${see}${own || (limited ? layerLimit(box, m, canvas, pad, defs) : '')}>${inner}</g>`;
   const still = [1, 0, 0, 1, 0, 0], matrix = (q) => `matrix(${q.map((v) => Number(v.toPrecision(10))).join(' ')})`;
   // The renderer scales effects by these two factors, whatever the angle.
