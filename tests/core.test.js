@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import { parsePath, morph, pathLength } from '../src/path.js';
 import { makeTrack, mixColor, parseColor } from '../src/tween.js';
 import { compileScene, SceneError } from '../src/scene.js';
+import { average } from '../src/raster.js';
+
+test('motion blur: the mean of eight pictures is exact in every channel', async () => {
+  const size = 4 * 5000, pics = Array.from({ length: 8 }, (_, k) => Uint8Array.from({ length: size }, (_, j) => (j < 400 ? 255 : j < 800 ? 0 : (j * 7919 + k * 104729 + (j * k) % 251) % 256)));
+  const mean = Uint8Array.from({ length: size }, (_, j) => Math.floor((pics.reduce((a, p) => a + p[j], 0) + 4) / 8));
+  assert.deepEqual(await average((i) => pics[i]), mean);
+  assert.deepEqual(await average((i) => { const b = new Uint8Array(size + 1); b.set(pics[i], 1); return b.subarray(1); }), mean); // an odd place in memory, and buffers used before
+  assert.equal((await average((i) => pics[i].subarray(0, 40))).length, 40);
+});
 
 const near = (a, b, eps = 0.5) => assert.ok(Math.abs(a - b) <= eps, `${a} is not within ${eps} of ${b}`);
 const problems = (spec) => { try { compileScene(spec); } catch (e) { assert.ok(e instanceof SceneError, e.stack); return e.problems.join('\n'); } return ''; };

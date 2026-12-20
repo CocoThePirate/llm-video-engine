@@ -9,19 +9,21 @@ import { lightGlows } from './glow.js';
 const draw = (source) => { const svg = lightGlows(outlineText(source)); return new Resvg(svg, { font: fontsFor(svg) }).render(); };
 export const renderPng = (svg) => draw(svg).asPng();
 
-const BLUR_SAMPLES = 8;
-async function average(n, sample) {
-  let sum;
-  for (let i = 0; i < n; i++) {
-    const px = sample(i);
-    sum ||= new Uint16Array(px.length);
-    for (let j = 0; j < px.length; j++) sum[j] += px[j];
+const BLUR_SAMPLES = 8, SHIFT = Math.log2(BLUR_SAMPLES), PAIR = 0xff00ff, HALF = (BLUR_SAMPLES / 2) * 0x10001;
+let even, odd; // kept between frames; a worker draws one frame at a time
+/** The mean of several pictures. Two colour channels are added at once in one 32-bit number, where 8 times 255 fits in 16 bits. */
+export async function average(sample) {
+  let size;
+  for (let i = 0; i < BLUR_SAMPLES; i++) {
+    const bytes = sample(i), px = new Uint32Array(bytes.byteOffset % 4 ? bytes.slice().buffer : bytes.buffer, bytes.byteOffset % 4 ? 0 : bytes.byteOffset, bytes.length >> 2);
+    if (!i) { size = px.length; if (even?.length !== size) { even = new Uint32Array(size); odd = new Uint32Array(size); } else { even.fill(0); odd.fill(0); } }
+    for (let j = 0; j < size; j++) { const v = px[j]; even[j] += v & PAIR; odd[j] += (v >>> 8) & PAIR; }
     // resvg's memory is only freed from the event loop. Without this pause, 4K kept 8 pictures per worker.
     await new Promise((r) => setImmediate(r));
   }
-  const out = new Uint8Array(sum.length);
-  for (let j = 0; j < sum.length; j++) out[j] = (sum[j] + n / 2) / n;
-  return out;
+  const out = new Uint32Array(size);
+  for (let j = 0; j < size; j++) out[j] = (((even[j] + HALF) >>> SHIFT) & PAIR) | ((((odd[j] + HALF) >>> SHIFT) & PAIR) << 8);
+  return new Uint8Array(out.buffer);
 }
 
 if (!isMainThread && workerData?.role === 'raster') {
@@ -37,7 +39,7 @@ if (!isMainThread && workerData?.role === 'raster') {
     // Motion blur averages several moments within the shutter; unchanged frames skip the extra work.
     const open = scene.mblur / scene.fps;
     const moving = open > 0 && scene.svgAt(t, 1) !== scene.svgAt(t + open, 1);
-    const out = moving ? await average(BLUR_SAMPLES, (i) => still(t + (open * i) / BLUR_SAMPLES)) : new Uint8Array(still(t)); // copy, because the buffer is transferred away
+    const out = moving ? await average((i) => still(t + (open * i) / BLUR_SAMPLES)) : new Uint8Array(still(t)); // copy, because the buffer is transferred away
     parentPort.postMessage({ index, pixels: out }, [out.buffer]);
   });
 }

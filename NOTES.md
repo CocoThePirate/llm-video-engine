@@ -66,6 +66,10 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - **Before the first key:** a property with no static value holds its first key's value. The earlier rule (drift from the default) made elements appear before their entrance.
 - **GPU order:** on this laptop Vulkan lists the built-in Radeon 780M first. RIFE took 6.8 s there and 3.3 s on the RTX 5070, so the engine picks the discrete GPU. Thread settings made no measurable difference.
 - **Colour:** frames are converted and tagged as BT.709. Extracting stills with ffmpeg needs `in_color_matrix=bt709`, or colours look shifted in the JPEG even though the video is right.
+- iter-60: a new user's walk through the README. `npm run report` would have deleted the benchmark rows since iter-32, because they were never added to `benchmarks/history.jsonl`; they are in it now and the report reproduces the file. Output paths, `--crf` and `--times` are checked before any work; previews no longer replace videos, and each MCP server has a preview picture of its own.
+- iter-60: motion blur makes a render three to five times slower (ball 0.88 to 4.0 s, characters 1.5 to 7.2 s, launch 2.3 to 7.3 s; three runs each, nothing else running).
+- iter-61: the mean of the eight pictures is added two channels at a time: 25 to 11 ms a frame in one thread, but only about 6% of the whole render (characters 7.2 to 6.8 s), because drawing the eight pictures takes most of the time. The videos are identical byte for byte.
+- iter-61, not taken: four pictures instead of eight where two and four look alike. Few moving frames qualify (none in ball, flight, planets or weather), and the line chart example was then up to 14 levels off.
 
 ## Limits
 
@@ -77,5 +81,3 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - Text in joined or right-to-left scripts is drawn correctly but cannot be animated letter by letter.
 - Built-in audio is simple synthesis. It was checked for level, timing and clipping, not judged by ear.
 - Only tested on Windows 11. The macOS and Linux font paths and RIFE downloads are untested.
-- iter-60: a new user's walk through the README. `npm run report` would have deleted the benchmark rows since iter-32, because they were never added to `benchmarks/history.jsonl`; they are in it now and the report reproduces the file. Output paths, `--crf` and `--times` are checked before any work; previews no longer replace videos, and each MCP server has a preview picture of its own.
-- iter-60: motion blur makes a render three to five times slower (ball 0.88 to 4.0 s, characters 1.5 to 7.2 s, launch 2.3 to 7.3 s; three runs each, nothing else running).
