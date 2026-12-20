@@ -14,12 +14,12 @@ export const TYPES = {
   rect: ['w', 'h', 'cr', 'base', 'left'],
   path: ['d'],
   line: ['pts', 'closed'],
-  text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic', 'wrap', 'split', 'stagger', 'n'],
+  text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic', 'wrap', 'split', 'stagger', 'n', 'box'],
   group: ['el'],
   use: ['ref'],
 };
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
-const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'fly', 'rep', 'along', 'turn', 'trail', 'in', 'out', 'wrap', 'split', 'stagger']);
+const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'fly', 'rep', 'along', 'turn', 'trail', 'in', 'out', 'wrap', 'split', 'stagger', 'box']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
 const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left', 'trail']);
 const TOP = ['scenes', 'size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
@@ -46,7 +46,7 @@ export class SceneError extends Error {
 }
 
 // What other formats call these properties.
-const ALSO = { mask: 'clip', clipPath: 'clip', 'clip-path': 'clip', overflow: 'clip', opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', strokeLinecap: 'cap', 'stroke-linecap': 'cap', linecap: 'cap', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
+const ALSO = { mask: 'clip', clipPath: 'clip', 'clip-path': 'clip', overflow: 'clip', opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', strokeLinecap: 'cap', 'stroke-linecap': 'cap', linecap: 'cap', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', padding: 'box', pad: 'box', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
 function nearest(word, options) {
   if (Object.hasOwn(ALSO, word) && [...options].includes(ALSO[word])) return ` (did you mean "${ALSO[word]}"?)`;
   const dist = (a, b) => {
@@ -64,6 +64,11 @@ function nearest(word, options) {
 }
 
 const isColor = (c) => parseColor(c) !== null;
+/** "24 16 #fff": the padding, corner radius and fill of the box behind a text. */
+function labelOf(v) {
+  const [, pad, radius, fill] = /^\s*(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\S.*?)\s*$/.exec(typeof v === 'string' ? v : '') ?? [];
+  return fill && Number(pad) <= 1000 && Number(radius) <= 1000 && !badValue('fill', fill) ? { pad: Number(pad), cr: Number(radius), fill } : undefined;
+}
 // The renderer draws names it does not know as black, so it only ever sees hex.
 const ink = (c) => { const v = String(c).trim(), rgba = parseColor(v); return /^#/.test(v) || !rgba ? esc(v) : toHex(rgba); };
 const numbers = (v, min) => Array.isArray(v) && v.length >= min && v.every(Number.isFinite);
@@ -85,6 +90,7 @@ function badValue(p, v) {
     const parts = typeof v === 'string' || typeof v === 'number' ? paintParts(v) : [], n = p === 'glow' ? 1 : 3;
     return parts.length >= n && parts.length <= n + 1 && parts.slice(0, n).every((q) => Math.abs(Number(q)) <= MOST_BLUR) && (parts.length === n || isColor(parts[n])) ? undefined : `must look like ${p === 'glow' ? '"30 #ffd98a"' : '"4 6 10 #0008"'}`;
   }
+  if (p === 'box') return labelOf(v) ? undefined : 'must be padding, corner radius and colour, such as "24 16 #fff"';
   if (p === 'text') return ['string', 'number'].includes(typeof v) ? undefined : 'must be a string';
   if (p === 'font') return Object.hasOwn(FONTS, v) ? undefined : `must be ${Object.keys(FONTS).join(', ')}`;
   if (p === 'cap') return ['round', 'flat'].includes(v) ? undefined : 'must be round or flat';
@@ -654,7 +660,7 @@ function fullBounds(node, p, m, body) {
   }
   if (type === 'text') {
     const lines = wrapText(p.text, p), w = Math.max(...lines.map((l) => textWidth(l, p))), x = { l: 0, r: -w }[p.anchor] ?? -w / 2, half = (((lines.length - 1) * 1.15) / 2 + 0.35) * p.size;
-    return mapBox([x, -half, x + w, half], m);
+    return mapBox(p.box === undefined ? [x, -half, x + w, half] : labelBox(p), m);
   }
   let b;
   for (const [x, y] of type === 'line' ? p.pts : tracePath(p.d)) {
@@ -907,6 +913,17 @@ function clipped(inner, d, box, whole, m, canvas, reach, defs) {
 function layerLimit(box, m, canvas, pad, defs) {
   const cut = filterBox(box, m, canvas, 0, pad, true);
   return cut === box ? '' : ` filter="${defs.add(`<filter id="ID" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${num(cut[0])}" y="${num(cut[1])}" width="${num(cut[2] - cut[0])}" height="${num(cut[3] - cut[1])}"><feOffset dx="0" dy="0"/></filter>`)}"`;
+}
+
+/** The box behind a text. It is as high as its lines, however far their letters reach up or down. */
+function labelBox(p) {
+  const { pad } = labelOf(p.box), lines = wrapText(p.text, p), w = Math.max(...lines.map((l) => textWidth(l, p))) - p.ls, x = { l: 0, r: -w }[p.anchor] ?? -w / 2, half = (((lines.length - 1) * 1.15) / 2 + 0.5) * p.size;
+  return grow([x, -half, x + w, half], pad);
+}
+function drawLabel(p, defs, o = 1) {
+  if (p.box === undefined || !String(p.text).trim() || o <= 0.001) return '';
+  const { cr, fill } = labelOf(p.box), b = labelBox(p), w = b[2] - b[0], h = b[3] - b[1];
+  return `<rect x="${num(b[0])}" y="${num(b[1])}" width="${num(w)}" height="${num(h)}" rx="${num(Math.min(cr, w / 2, h / 2))}" fill="${paint(fill, defs, b)}"${o < 0.999 ? ` opacity="${num(o)}"` : ''}/>`;
 }
 
 function outline(type, p) {
@@ -1408,9 +1425,15 @@ function renderBody(node, t, defs, parent, canvas, camera, colours, lead, pad, p
       const r = { ...DEFAULTS }, whole = !node.pieces || [0, node.pieces.length - 1].every((i) => applyPresets(r, node.enter, node.exit, lt, i * node.stagger));
       if (lines && showing) canvas.texts.push({ node, lines, whole: whole && r.o > 0.95, part: canvas.part, loose: canvas.loose, eye: cam?.m ?? canvas.eye, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
     }
+    if (node.type === 'text' && p.box !== undefined) box = union(box, grow(labelBox(p), 1));
     if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
     if (!onScreen(grow(box, effectReach(p)), full, canvas, pad)) return null;
     inner = node.pieces ? renderPieces(node, p, lt, defs, full, canvas, pad) : shape(node.type, p, defs);
+    if (node.type === 'text' && p.box !== undefined) {
+      // Letters that come one by one: the box comes with the first and goes with the last.
+      const o = node.pieces ? Math.max(...[0, node.pieces.length - 1].map((i) => { const q = { ...DEFAULTS }; return applyPresets(q, node.enter, node.exit, lt, i * node.stagger) ? q.o : 0; })) : 1;
+      inner = drawLabel(p, defs, o) + inner;
+    }
   }
   if (!inner) return null;
   if (clip) {
