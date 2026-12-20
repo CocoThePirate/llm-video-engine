@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat, statfs, writeFile, rename } from 'node:fs/promises';
-import { dirname, extname, join, parse, resolve } from 'node:path';
+import { basename, dirname, extname, join, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileScene } from './scene.js';
 import { rasterize, renderPng } from './raster.js';
@@ -73,7 +73,7 @@ export const rifeBytes = (width, height, images) => width * height * 3 * images;
  */
 export async function cleanStale(outDir, workDir = join(ROOT, 'interpolated')) {
   const ended = (pid) => { try { process.kill(Number(pid), 0); return false; } catch (err) { return err.code === 'ESRCH'; } };
-  for (const [dir, pattern, folders] of [[outDir, /^\.lve-(\d+)-[0-9a-f]{12}\.part\.(?:mp4|wav|jpe?g)$/, false], [join(ROOT, 'output'), /^preview-mcp-(\d+)\.jpg$/, false], [workDir, /^job-(\d+)-\w{6}$/, true]]) {
+  for (const [dir, pattern, folders] of [[outDir, /^\.lve-(\d+)-[0-9a-f]{12}\.part\.(?:mp4|wav|jpe?g)$/, false], [join(ROOT, 'output'), /^preview-mcp-(\d+)(?:-\d+)*\.jpg$/, false], [workDir, /^job-(\d+)-\w{6}$/, true]]) {
     if (!existsSync(dir)) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const pid = pattern.exec(entry.name)?.[1];
@@ -140,7 +140,8 @@ async function prepare(path) {
   const bad = process.platform === 'win32' && /[<>:"|?*\x00-\x1f]/.exec(path.slice(parse(path).root.length));
   if (bad) throw new Error(`output ${path} contains ${JSON.stringify(bad[0])}, which Windows does not allow in file names; leave it out`);
   if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`output ${path} is a folder`);
-  await mkdir(dirname(path), { recursive: true }).catch((err) => { throw new Error(`cannot create the folder ${dirname(path)} (${err.code}); choose another output path`); });
+  if (/^\.\w+$/.test(basename(path))) throw new Error(`output ${path} needs a name before ${basename(path)}`);
+  if (!statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory()) await mkdir(dirname(path), { recursive: true }).catch((err) => { throw new Error(`cannot create the folder ${dirname(path)} (${err.code}); choose another output path`); });
 }
 
 /** Move a finished video or preview into place. Windows cannot replace a file that a player has open, so it then gets a free name beside it. */
@@ -242,7 +243,7 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
   if (!['vector', 'hybrid', 'rife'].includes(mode)) throw new Error(`unknown mode "${mode}"; use vector, hybrid or rife`);
   const out = resolve(output || join(ROOT, 'output', `video-${Date.now()}.mp4`));
   if (!out.toLowerCase().endsWith('.mp4')) throw new Error('output must end in .mp4');
-  if (!(crf >= 0 && crf <= 51)) throw new Error('crf must be 0 to 51: 18 looks like the original, higher numbers make smaller files');
+  if (!(Number.isFinite(crf) && crf >= 0 && crf <= 51)) throw new Error('crf must be 0 to 51: 18 looks like the original, higher numbers make smaller files');
   await prepare(out);
   await cleanStale(dirname(out));
   await checkDisk(dirname(out));

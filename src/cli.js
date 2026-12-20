@@ -29,7 +29,7 @@ try {
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stopAll);
   const scene = readScene(file);
   const result = command === 'render'
-    ? await createVideo(scene, { output: v.output, mode: v.mode, crf: v.crf && Number(v.crf) })
+    ? await createVideo(scene, { output: v.output, mode: v.mode, crf: v.crf === undefined ? undefined : v.crf.trim() ? Number(v.crf) : NaN })
     : await previewSheet(scene, { output: v.output, times: v.times?.split(',').map((t) => (t.trim() ? Number(t) : NaN)) });
   console.log(JSON.stringify(result, null, 2));
 } catch (err) {

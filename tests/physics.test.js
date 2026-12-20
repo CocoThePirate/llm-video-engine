@@ -89,6 +89,26 @@ test('a trail follows what is thrown, from its start until it has left the pictu
   for (const trail of [-1, 3, 'long']) assert.throws(() => at({}, 0, { trail }), /trail is the length|needs numbers/);
 });
 
+test('thrown things land on a floor, bounce and stay there', () => {
+  const coin = { t: 'circle', r: 10, x: 640, y: 400, fly: { speed: 500, spread: 60, floor: 600 } }, svg = (el, t) => compileScene({ dur: 12, el: [el] }).svgAt(t);
+  const spots = (el, t) => [...svg(el, t).matchAll(/translate\(([-\d.]+) ([-\d.]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  const pile = { ...coin, rep: { n: 30, jit: [40, 80, 0.5] } }, world = (t) => compileScene({ dur: 12, el: [pile] }).svgAt(t);
+  // One coin: never below the line, lands, comes up again, then rests with its underside on it.
+  const way = Array.from({ length: 300 }, (_, i) => spots(coin, i / 60)[0][1]); assert.ok(Math.max(...way) <= 590.01); assert.equal(way.at(-1), 590);
+  const first = way.findIndex((y, i) => i > 5 && y > 575); assert.ok(way.slice(first).some((y) => y < 570), 'it bounces'); assert.equal(spots(coin, 8)[0][0], spots(coin, 11)[0][0]);
+  assert.equal(spots({ ...coin, fly: { ...coin.fly, bounce: 0 } }, 2.5)[0][1], 590);
+  for (let i = 1; i < way.length; i++) assert.ok(Math.abs(way[i] - way[i - 1]) < 20, 'no jumps');
+  const heights = (t) => [...world(t).matchAll(/translate\(([-\d.]+) ([-\d.]+)\)/g)].map((m) => Number(m[2]));
+  assert.ok(heights(10).length >= 30); const sums = (t) => { const h = heights(t); return h.length === 60 ? Array.from({ length: 30 }, (_, i) => Math.round(h[2 * i] + h[2 * i + 1])) : h.map(Math.round); };
+  assert.deepEqual([...new Set(sums(10))], [590], 'copies that start at other heights share the floor');
+  // A die stops on one of its sides, and a growing one stands on the floor with its final size.
+  const die = { t: 'rect', w: 40, h: 40, x: 300, y: 300, spin: 400, fly: { speed: 500, angle: -70, floor: 600 } }; const turned = Number(/rotate\(([-\d.]+)\)/.exec(svg(die, 9))?.[1] ?? 0); assert.equal(turned % 90, 0); assert.ok(turned > 360); assert.equal(spots(die, 9)[0][1], 580);
+  assert.equal(spots({ t: 'group', x: 300, y: 300, fly: coin.fly, el: [{ t: 'rect', w: 40, h: 100 }] }, 9)[0][1], 550);
+  for (const [fly, why] of [[{ floor: 'low' }, /needs floor/], [{ floor: 600, g: 0 }, /g > 0/], [{ floor: 600, bounce: 1 }, /bounce 0 to <1/], [{ bounce: 0.5 }, /needs floor/]]) assert.throws(() => svg({ ...coin, fly }, 0), why);
+  assert.throws(() => svg({ ...coin, k: { 1: { y: 3 } } }, 0), /fly with a floor or keyed y/);
+  assert.doesNotMatch(svg({ ...coin, y: 700, fly: { speed: 0, floor: 600 } }, 5), /NaN/);
+});
+
 test('thrown things fly in an arc, each copy its own way', () => {
   const at = (el, t, dur = 6) => compileScene({ dur, el: [el] }).svgAt(t), dot = { t: 'circle', r: 5 }, rad = Math.PI / 180;
   const place = (t, { speed = 700, angle = -90, g = 900 } = {}) => ({ x: 640 + speed * Math.cos(angle * rad) * t, y: 600 + speed * Math.sin(angle * rad) * t + (g * t * t) / 2 });

@@ -181,6 +181,7 @@ function compileElement(spec, where, ctx) {
     if (spec[p] !== undefined && keys[0]?.[0] > 0) keys.unshift([0, spec[p]]);
     if (keys.length < 3 || keys[0][0] !== 0 || ctx.oneKey.has(`${where} slow`)) continue;
     const [[, from], [there, v, e], [back, again]] = keys, same = (a, b) => String(a) === String(b);
+    if (same(tracks[p](there / 2), from)) continue; // words, for one, change at their key and not on the way
     if (there < 1 || back - there > Math.min(1, there / 4) || same(from, v) || !same(from, again) || ['hold', 'in', 'in3'].includes(e)) continue;
     ctx.oneKey.add(`${where} slow`);
     // All the keys of a piano are one mistake, so they share one note.
@@ -196,13 +197,7 @@ function compileElement(spec, where, ctx) {
   }
   const outer = ctx.stroked;
   ctx.stroked ||= type === 'group' && (spec.stroke !== undefined || !!tracks.stroke);
-  if (type === 'group') {
-    // What is in a group that starts late has only the rest of the time.
-    const { dur, waits = 0 } = ctx, wait = Number(spec.at) || 0;
-    ctx.dur = dur - wait; ctx.waits = waits + wait;
-    node.children = compileList(spec.el, `${name}.el`, ctx);
-    ctx.dur = dur; ctx.waits = waits;
-  }
+  if (type === 'group') node.children = compileList(spec.el, `${name}.el`, ctx);
   ctx.stroked = outer;
   if (type === 'use') {
     if (!Object.hasOwn(ctx.defs, spec.ref ?? '')) problems.push(`${name}: no def named "${spec.ref}"`);
@@ -215,20 +210,33 @@ function compileElement(spec, where, ctx) {
   if (spec.trail < 0 || spec.trail > 2) problems.push(`${name}.trail is the length of its tail in seconds, 0 to 2, e.g. 0.2`);
   node.trail = spec.trail;
   node.holds = Object.entries(spec.k ?? {}).filter(([, key]) => key?.e === 'hold').map(([time]) => Number(time)).filter(Number.isFinite);
+  // Only what is there when it first lands can touch the floor. Near the end of the video a puff of dust is still a puff, so at least 3 seconds count.
+  const bodyAt = (t) => {
+    const spread = (from, to, n) => Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1)), lasts = where.startsWith('defs.') ? ctx.longest ?? ctx.dur : ctx.dur, end = Math.min(Math.max(lasts - (Number(spec.at) || 0), t + 3), spec.loop > 0 ? spec.loop : Infinity);
+    return bodyOf(spread(0, Math.max(0.05, t), 13), spread(t, Math.max(t + (spec.loop > 0 ? 0.05 : 0.5), end), 24));
+  };
   if (spec.fly !== undefined) {
     node.fly = parseFly(spec.fly, name, problems);
     node.trail ??= node.fly?.trail;
     if (spec.fall !== undefined || spec.along !== undefined) problems.push(`${name}: use only one of fly, fall and along`);
     if (node.fly) node.flight = planFly(node.fly);
+    if (node.fly?.floor !== undefined && tracks.y) problems.push(`${name}: use either fly with a floor or keyed y, not both`);
+    else if (node.fly?.floor !== undefined && ready && !problems.length) {
+      // How deep it can fall depends on its size when it lands, and that moment on how deep it falls: found in two steps.
+      const { y } = propsAt(node, 0);
+      for (let step = 0; step < 2; step++) {
+        const t = node.flight.rest; node.body = bodyAt(t);
+        node.drop = node.fly.floor - y - bottomOf(node, propsAt(node, t), node.body); node.flight = planFly(node.fly, 0.5, 0, node.drop);
+      }
+      node.ground = node.fly.floor;
+    }
   }
   if (spec.fall !== undefined) {
     const fall = parseFall(spec.fall, name, problems);
     if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
     if (fall && ready && !problems.length) { 
-      // Only what is there when it first lands can touch the floor. That moment depends on the size, so it is found in two steps.
+      // The moment it lands depends on the size, so it is found in two steps.
       const p = propsAt(node, 0), landing = (below) => Math.sqrt((2 * Math.max(0, fall.floor - p.y - below)) / fall.g);
-      const spread = (from, to, n) => Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1)), end = Math.min(ctx.dur - (Number(spec.at) || 0), spec.loop > 0 ? spec.loop : Infinity);
-      const bodyAt = (t) => bodyOf(spread(0, Math.max(0.05, t), 13), spread(t, Math.max(t + (spec.loop > 0 ? 0.05 : 0.5), end), 24));
       node.body = bodyAt(landing(bottomOf(node, p, bodyAt(landing(0)))));
       const start = p.y + bottomOf(node, p, node.body); node.fallFrom = (dy) => planFall(fall, start + dy); node.fall = node.fallFrom(0); }
   }
@@ -247,19 +255,38 @@ function compileElement(spec, where, ctx) {
     const from = pointAt(String(spec.along), 0);
     if ((spec.x || spec.y) && Math.hypot(from.x - (spec.x ?? 0), from.y - (spec.y ?? 0)) < 3) ctx.notes.push(`${called}: "along" is added to x and y, so this path starts at twice its position; leave out x and y, or start the path at 0 0`);
   }
-  const shared = where.startsWith('defs.'), lasts = shared ? ctx.longest ?? ctx.dur : ctx.dur, waits = shared ? 0 : ctx.waits ?? 0, own = spec.at > 0 ? spec.at : 0;
-  if ((own || waits > 0) && node.enter?.start > 0 && own + node.enter.start >= lasts) node.late = { time: num(waits + own + node.enter.start), from: own ? 'its "at"' : 'the "at" of the group around it' };
   if (spec.loop > 0) {
     const late = Math.max(0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite)), once = (note) => { if (!ctx.oneKey.has(`${where} loop`)) ctx.notes.push(note); ctx.oneKey.add(`${where} loop`); };
     if (node.enter?.start >= spec.loop) once(`${called} loops every ${spec.loop}s, but its "in" starts ${node.enter.start}s into each round, so it is never seen; "in" counts from "at", so start it at 0`);
-    else if (ready && spec.k && spec.loop < lasts - (spec.at ?? 0) - 0.1 && node.enter && node.enter.length >= 0.3 && !node.exit && !node.flight && !node.fall && !['type', 'draw'].includes(node.enter.name)) {
+    else if (ready && spec.k && node.enter && node.enter.length >= 0.3 && !node.exit && !node.flight && !node.fall && !['type', 'draw'].includes(node.enter.name)) {
       // A beating heart with a fade in would fade in at every beat. Rain, which ends elsewhere than it starts, may.
       const [a, b] = [propsAt(node, 0), propsAt(node, spec.loop - 1e-6)];
-      if (Math.hypot(a.x - b.x, a.y - b.y) < 20 && ['s', 'sx', 'sy', 'o'].every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.1) && b.o > 0.3) once(`${called} comes in again every ${spec.loop}s, because "loop" repeats its "in" too; put the "in" on a group around it`);
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 20 && ['s', 'sx', 'sy', 'o'].every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.1) && b.o > 0.3) node.again = () => once(`${called} comes in again every ${spec.loop}s, because "loop" repeats its "in" too; put the "in" on a group around it`);
     }
     if (late > spec.loop) ctx.notes.push(`${called} loops every ${spec.loop}s, so its keys after that never play; use at for the start time and count key times from there`);
   }
   return node;
+}
+
+/**
+ * Notes that depend on when an element really starts: in a late group, through `use`, in a short scene.
+ * Returns, for elements whose entrance always comes after the end, when that would be.
+ */
+function timeNotes(nodes, dur) {
+  const lates = new Map();
+  const walk = (list, base, end, around) => {
+    for (const n of list) {
+      if (!n.weight) continue;
+      if (n.length > 0) { walk(n.children, 0, n.length, around); continue; } // a scene, with a clock of its own
+      const own = Number(n.spec.at) || 0, start = base + own, comes = start + (n.enter?.start ?? 0);
+      if (n.again && n.spec.loop < end - start - 0.1) n.again();
+      if (n.rep) ; // the wrapper of a copy has the name of the element, but no entrance
+      else if (start > 0 && n.enter?.start > 0 && comes >= end) { if (!lates.has(n.where)) lates.set(n.where, { time: num(comes), from: own > 0 ? 'its "at"' : `the "at" of the ${around} around it` }); } else lates.set(n.where, undefined);
+      if (n.children) walk(n.children, start, end, n.rep || own <= 0 ? around : n.type === 'use' ? '"use"' : 'group');
+    }
+  };
+  walk(nodes, 0, dur, 'group');
+  return lates;
 }
 
 // How many shapes a list draws. Nested repeats and defs multiply, so a short scene can ask for millions.
@@ -312,14 +339,14 @@ function repeatWithValues(s, where, ctx) {
 
 const REP = ['n', 'x', 'y', 'cols', 'rot', 's', 'at', 'jit'];
 /** Wrap copies in groups that shift, turn, scale and delay each one. */
-const toss = (fly, side, slow) => ({ toss: [side, slow], flight: planFly(fly, side, slow) });
+const toss = (fly, side, slow, drop) => ({ toss: [side, slow], drop, flight: planFly(fly, side, slow, drop) });
 const scatters = (node) => (node.fly ? node.fly.spread !== 0 : Boolean(node.children?.some(scatters)));
 /** The same element with everything in it that is thrown at random thrown in another way. */
 function throwAgain(node, i, level = 0) {
   if (!scatters(node)) return node;
   if (!node.fly) return { ...node, children: node.children.map((c) => throwAgain(c, i, level + (node.rep ? 1 : 0))) };
   const [side, slow] = node.toss ?? [0.5, 0];
-  return { ...node, ...toss(node.fly, (side + i * [0.5698402910, 0.7320508076, 0.4142135624, 0.2360679775][level % 4]) % 1, (slow + i * [0.7548776662, 0.6457513111, 0.3166247904, 0.6055512755][level % 4]) % 1) };
+  return { ...node, ...toss(node.fly, (side + i * [0.5698402910, 0.7320508076, 0.4142135624, 0.2360679775][level % 4]) % 1, (slow + i * [0.7548776662, 0.6457513111, 0.3166247904, 0.6055512755][level % 4]) % 1, node.drop) };
 }
 function repeat(nodes, rep, where, ctx) {
   const { n, x = 0, y = 0, cols, rot = 0, s = 1, at = 0, jit = [] } = rep || {};
@@ -340,8 +367,9 @@ function repeat(nodes, rep, where, ctx) {
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
     let dy = row * y + (jit[1] || 0) * rand(i, 2);
     // Directions are spread evenly but in no order, or copies that start one after another would sweep from side to side.
-    if (node.fly) node = { ...node, thrown: true, ...toss(node.fly, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2) };
-    // Falling copies start at different heights but share one floor.
+    const sink = rot || s !== 1 ? 0 : dy;
+    if (node.fly) node = { ...node, thrown: true, ...toss(node.fly, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2, node.drop - sink), ground: node.ground - sink };
+    // Falling and thrown copies start at different heights but share one floor.
     if (node.fallFrom && dy && !rot && s === 1) { node = { ...node, fall: node.fallFrom(dy) }; dy = 0; }
     return {
       type: 'group', rep: true, tracks: {}, osc: [], children: [node], where: node.where, weight: node.weight, loose: Boolean(node.thrown || jit[0] || jit[1]),
@@ -397,7 +425,7 @@ function compileScenes({ list }, shared, [W, H], ctx) {
   const whole = ctx.dur; ctx.longest = Math.max(...list.map(({ scene }) => scene.dur));
   const nodes = list.flatMap(({ where, scene, start, name, length }, i) => {
     const next = list[i + 1], bg = scene.bg ?? shared(0);
-    ctx.dur = start + scene.dur; ctx.waits = -start; // the group of a scene begins at its start
+    ctx.dur = scene.dur;
     const show = [start, ...(next ? [next.start + next.length] : [])], slides = length > 0 && ['left', 'right', 'rise', 'drop', 'blur'].includes(name);
     const node = compileElement({ t: 'group', at: start, show, el: scene.el ?? [], ...(length > 0 && { in: `${name} 0 ${length}` }) }, where, ctx);
     // Where the contents slide or sharpen, the background fades in place: moved or blurred too, it would leave a strip of the old scene.
@@ -409,7 +437,7 @@ function compileScenes({ list }, shared, [W, H], ctx) {
     if (!slides) { node.children.unshift(back); node.weight++; }
     return [...(slides ? [back] : []), Object.assign(node, { middle: [W / 2, H / 2], length: scene.dur, back })];
   });
-  ctx.dur = whole; ctx.waits = 0;
+  ctx.dur = whole;
   return nodes;
 }
 
@@ -450,7 +478,7 @@ export function compileScene(input) {
   const { cam, target } = compileCam(input.cam, nodes, [W, H], 'cam', ctx);
 
   if (problems.length) throw new SceneError(problems);
-  const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, shapes, cam, bgTrack, target };
+  const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, shapes, cam, bgTrack, target, lates: timeNotes(nodes, dur) };
   return { W, H, fps, dur, frames: scene.frames, shapes, audio, mblur, parts: (plan?.list ?? []).map((s) => ({ start: s.start, dur: s.scene.dur, length: s.length })), cuts: (plan?.list ?? []).filter((s) => s.start > 0 && !s.length).map((s) => s.start), textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...shortBackdrops(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
@@ -578,7 +606,9 @@ function propsAt(node, t, lead = 0, quick) {
   }
   if (p.base !== undefined) p.y = p.base - (p.py + (p.h / 2 - p.py) * Math.abs(p.s * p.sy));
   if (p.left !== undefined) p.x = p.left - (p.px - (p.w / 2 + p.px) * Math.abs(p.s * p.sx));
-  if (p.spin) p.rot += p.spin * run;
+  // What lands stops turning, on one of its sides.
+  const down = node.flight?.rest;
+  if (p.spin) p.rot += down === undefined ? p.spin * run : down && (Math.round((p.spin * down) / 90) * 90 * Math.min(run, down)) / down;
   if (p.along) {
     const q = pointAt(p.along, p.p ?? 0);
     p.x += q.x; p.y += q.y;
@@ -588,6 +618,11 @@ function propsAt(node, t, lead = 0, quick) {
     const f = node.flight(Math.max(0, t));
     p.x += f.x; p.y += f.y;
     if (p.turn) p.rot += f.angle;
+    if (down !== undefined && node.ground !== undefined) {
+      // A corner that turns downwards does not go through the floor either.
+      const low = quick?.low ?? bottomOf(node, p, node.body), most = node.ground - low; if (quick) quick.low = low;
+      p.y = f.down ? most : Math.min(p.y, most);
+    }
   }
   if (node.type === 'text' && !quick) { p.text = formatText(p); const { font, weight } = suitFont(p.text, p); p.font = font; p.weight = weight; }
   if (node.fall) {
@@ -1068,7 +1103,7 @@ function audit(scene) {
       if (visited.has(n)) continue;
       visited.add(n);
       const s = shown.get(n.where) ?? { seen: false, id: n.spec.id, parent };
-      s.late ??= n.late; s.seen ||= seen.has(n) || n.length > 0; shown.set(n.where, s);
+      s.late = scene.lates.get(n.where); s.seen ||= seen.has(n) || n.length > 0; shown.set(n.where, s);
       if (n.children) collect(n.children, n.rep ? parent : n.where);
     }
   };

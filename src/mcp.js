@@ -19,7 +19,9 @@ const parse = (s) => {
 
 const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
 
-// Every server has a preview picture of its own, so two Claude sessions do not see each other's.
+// The last previews of every server have names of their own, so that calls at the same time and other Claude sessions do not replace them.
+let previews = 0;
+const previewFile = () => join(ROOT, 'output', `preview-mcp-${process.pid}-${previews++ % 20}.jpg`);
 const tidy = (dir = join(ROOT, 'output')) => cleanStale(dir).catch(() => {});
 
 // Each job runs in its own process: a crash in native rendering code becomes an error reply
@@ -77,7 +79,7 @@ server.registerTool('preview_video', {
   title: 'Preview scene',
   description: 'Quickly render a few moments of a scene into one small JPEG contact sheet to check composition. Returns the image path and notes about problems such as unreadable or cut off text.',
   inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments, or 1 to 2 from each scene.') },
-}, tool(({ scene: s, times }, signal) => job('preview', parse(s), { times, output: join(ROOT, 'output', `preview-mcp-${process.pid}.jpg`) }, signal)));
+}, tool(({ scene: s, times }, signal) => job('preview', parse(s), { times, output: previewFile() }, signal)));
 
 await tidy();
 await server.connect(new StdioServerTransport());

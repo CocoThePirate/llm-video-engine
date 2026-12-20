@@ -70,6 +70,8 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 - iter-60: motion blur makes a render three to five times slower (ball 0.88 to 4.0 s, characters 1.5 to 7.2 s, launch 2.3 to 7.3 s; three runs each, nothing else running).
 - iter-61: the mean of the eight pictures is added two channels at a time: 25 to 11 ms a frame in one thread, but only about 6% of the whole render (characters 7.2 to 6.8 s), because drawing the eight pictures takes most of the time. The videos are identical byte for byte.
 - iter-61, not taken: four pictures instead of eight where two and four look alike. Few moving frames qualify (none in ball, flight, planets or weather), and the line chart example was then up to 14 levels off.
+- iter-62: `fly` takes `floor` and `bounce`, so coins, dice and popcorn land and stay. A trial model had no way to do that and let its coins drop out of the picture.
+- iter-62: notes that depend on the real start time are worked out in a walk over the finished tree (`timeNotes`). Before, iter-59 shortened `ctx.dur` inside late groups, which the code for `fall` reads too, and a crate could come to rest above its floor. A value that drawing depends on must not be changed for the sake of a note.
 
 ## Limits
 

@@ -65,6 +65,20 @@ test('notes about entrances count the delay of the group around an element', () 
   assert.match(second({ ...beat, x: 99, y: 99 }, 5), /comes in again/); assert.equal(second({ ...beat, x: 99, y: 99 }, 2), '');
 });
 
+test('a crate lands on the floor however late it starts, and notes follow each use', () => {
+  const dust = { t: 'ellipse', w: 200, h: 60, y: 80, in: 'fade 0.5 0.1', out: 'fade 1.1 0.3' }, crate = (more) => ({ t: 'group', id: 'crate', x: 0, y: 100, fall: { floor: 600, bounce: 0.3 }, el: [{ t: 'rect', w: 100, h: 100 }, dust], ...more });
+  const rests = (spec, t) => { const svg = compileScene(spec).svgAt(t), ys = [...svg.matchAll(/translate\(([-\d.]+) ([-\d.]+)\)/g)].map((m) => Number(m[2])); return ys.includes(550); };
+  for (const at of [0, 3, 5, 6, 6.4]) assert.ok(rests({ dur: 8, el: [{ t: 'group', x: 640, y: 0, at, el: [crate()] }] }, 7.99), `group at ${at}`);
+  assert.ok(rests({ dur: 8, el: [crate({ at: 6, x: 640 })] }, 7.99), 'its own at');
+  assert.ok(rests({ scenes: [{ dur: 5, el: [{ t: 'group', x: 640, y: 0, at: 3, el: [crate()] }] }] }, 4.9), 'in a scene');
+  const use = (at, more) => ({ t: 'use', ref: 'b', at, x: 300, y: 300, ...more }), beat = { b: [{ ...C, loop: 2, in: 'fade 0 0.5', k: { 0: { s: 1 }, 1: { s: 1.2 }, 2: { s: 1 } } }] }, says = (defs, el, dur = 8) => compileScene({ dur, defs, el }).warnings.join('; ');
+  for (const el of [[use(6), use(0, { x: 600 })], [use(0), use(6, { x: 600 })]]) assert.match(says(beat, el), /comes in again every 2s/);
+  assert.equal(says(beat, [use(6)]), ''); assert.equal(says({ b: [{ t: 'group', at: 6, el: beat.b }] }, [use(0)]), '');
+  const late = { b: [{ ...C, id: 'late', in: 'fade 3 0.4' }, { t: 'rect', w: 90, h: 9 }] };
+  assert.match(says(late, [use(2)], 4), /"late" never appears; its "in" counts from the "at" of the "use" around it, so it would only come at 5s/); assert.equal(says(late, [use(2), use(0, { x: 900 })], 4), '');
+  assert.deepEqual(notes({ t: 'text', text: 'Hi', x: 400, y: 300, k: { 3: { text: 'Boo!' }, 3.4: { text: 'Hi' } } }, { dur: 8 }), []);
+});
+
 test('a definition used in a short and a long scene is judged by the long one', () => {
   const defs = { beat: [{ ...C, loop: 2, in: 'fade 0 0.5', k: { 0: { s: 1 }, 1: { s: 1.2 }, 2: { s: 1 } } }] }, use = { t: 'use', ref: 'beat', x: 300, y: 300 };
   for (const durs of [[2, 8], [8, 2]]) assert.match(compileScene({ defs, scenes: durs.map((dur) => ({ dur, el: [use] })) }).warnings.join(), /comes in again every 2s/, durs.join());
