@@ -687,7 +687,7 @@ function renderPieces(node, p, t, defs, m, canvas, pad) {
     const full = mul(m, place(cx + q.x, cy + q.y, q.rot, 0, q.s, q.s * q.sy, cx, cy));
     if (!onScreen(box, full, canvas, pad)) return '';
     const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)} ${num(q.s * q.sy)})translate(${num(-cx)} ${num(-cy)})"`;
-    const runs = textRuns(piece.text, p), look = `${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q), pad))}`;
+    const runs = textRuns(piece.text, p), look = `${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q), pad)) || (q.o < 0.999 && reachesOut(mapBox(box, full), canvas) ? layerLimit(box, full, canvas, pad, defs) : '')}`;
     if (runs.length > 1) return `<g${look}>${drawRuns(runs, p, x, y, rows.get(piece.y))}</g>`;
     return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${look}${runs[0].attrs}${textSize(p)}${rows.get(piece.y)}>${esc(piece.text)}</text>`;
   }).join('');

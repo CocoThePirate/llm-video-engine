@@ -51,6 +51,13 @@ test('see-through shapes far out of the frame do not crash, whatever their angle
   }
 });
 
+test('letters fading in under a huge zoom do not crash', async () => {
+  for (const s of [5, 20, 84]) for (const split of ['char', 'word']) for (const more of [{ glow: '20.28 #0ff' }, {}]) {
+    const c = make({ t: 'group', s: 9.92, o: 0.83, ...more, el: [{ t: 'text', text: 'Say more with fewer words', split, in: 'rise 0 1', stagger: 0.2, size: 64, x: 640, y: 420, s }] }, { size: [1280, 720] });
+    for (let t = 0.05; t < 3; t += 0.15) { const svg = c.svgAt(t, 0.1); for (const v of [svg, lightGlows(svg, 0.8)]) pixelsOf(v); await pause(); }
+  }
+});
+
 test('the limited region of a turned group does not change the picture', async () => {
   const el = [{ t: 'circle', r: 20, x: 10, y: -10, fill: '#f80' }, { t: 'group', o: 0.6, el: [{ t: 'rect', w: 50, h: 14, x: -20, y: 25, fill: '#0f8' }] }];
   const unseen = { t: 'rect', w: 3000, h: 3000, fill: '#0000' }; // makes the group much larger than the frame
