@@ -44,7 +44,10 @@ export class SceneError extends Error {
   }
 }
 
+// What other formats call these properties.
+const ALSO = { opacity: 'o', alpha: 'o', color: 'fill', colour: 'fill', background: 'fill', fontSize: 'size', 'font-size': 'size', fontWeight: 'weight', fontFamily: 'font', align: 'anchor', textAlign: 'anchor', letterSpacing: 'ls', content: 'text', strokeWidth: 'sw', 'stroke-width': 'sw', width: 'w', height: 'h', radius: 'r', rx: 'cr', cornerRadius: 'cr', borderRadius: 'cr', scale: 's', zoom: 's', scaleX: 'sx', scaleY: 'sy', rotation: 'rot', rotate: 'rot', angle: 'rot', children: 'el', elements: 'el', items: 'el', points: 'pts', path: 'd', delay: 'at', start: 'at', visible: 'show', href: 'ref', name: 'id', keyframes: 'k', ease: 'e', easing: 'e', duration: 'dur', cx: 'x', cy: 'y' };
 function nearest(word, options) {
+  if (Object.hasOwn(ALSO, word) && [...options].includes(ALSO[word])) return ` (did you mean "${ALSO[word]}"?)`;
   const dist = (a, b) => {
     const row = Array.from({ length: b.length + 1 }, (_, i) => i);
     for (let i = 1; i <= a.length; i++) {
@@ -54,7 +57,7 @@ function nearest(word, options) {
     return row[b.length];
   };
   const best = [...options].map((o) => [dist(word, o), o]).sort((a, b) => a[0] - b[0])[0];
-  return best && best[0] <= 2 ? ` (did you mean "${best[1]}"?)` : '';
+  return best && best[0] <= Math.min(2, Math.max(1, (word.length - 1) >> 1)) ? ` (did you mean "${best[1]}"?)` : '';
 }
 
 const isColor = (c) => parseColor(c) !== null;
@@ -105,7 +108,7 @@ function buildTracks(base, k, where, problems, allowed) {
     const { e, ...changes } = k[raw] || {};
     if (e !== undefined && !Object.hasOwn(EASES, e)) problems.push(`${where}.k["${raw}"].e: unknown ease "${e}"; use ${Object.keys(EASES).join(', ')}`);
     for (const [p, v] of Object.entries(changes)) {
-      if (!allowed.has(p)) { problems.push(`${where}.k["${raw}"]: unknown property "${p}"${nearest(p, allowed)}`); continue; }
+      if (!allowed.has(p)) { problems.push(`${where}.k["${raw}"]: unknown property "${p}"${nearest(p, [...allowed, 'e'])}`); continue; }
       if (NOT_KEYABLE.has(p)) { problems.push(`${where}.k["${raw}"]: "${p}" cannot be animated`); continue; }
       if (NUMERIC.has(p) && badNumber(p, v)) { problems.push(`${where}.k["${raw}"].${p} ${badNumber(p, v)}`); continue; }
       const why = badValue(p, v);
@@ -127,7 +130,7 @@ function compileElement(spec, where, ctx) {
   const { problems } = ctx;
   if (!spec || typeof spec !== 'object') { problems.push(`${where} must be an object`); return null; }
   const type = spec.t;
-  if (!Object.hasOwn(TYPES, type ?? '')) { problems.push(`${where}: unknown type t:"${type}"; use ${Object.keys(TYPES).join(', ')}`); return null; }
+  if (!Object.hasOwn(TYPES, type ?? '')) { problems.push(`${where}: ${type === undefined ? 'needs a type "t"' : `unknown type t:"${type}"`}; use ${Object.keys(TYPES).join(', ')}`); return null; }
   const name = spec.id ? `${where}(${spec.id})` : where;
   const allowed = new Set([...COMMON, ...TYPES[type]]);
   for (const [p, v] of Object.entries(spec)) {
@@ -178,7 +181,11 @@ function compileElement(spec, where, ctx) {
   if (spec.fall !== undefined) {
     const fall = parseFall(spec.fall, name, problems);
     if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
-    if (fall && ready && !problems.length) { const p = propsAt(node, 0), start = p.y + bottomOf(node, p); node.fallFrom = (dy) => planFall(fall, start + dy); node.fall = node.fallFrom(0); }
+    if (fall && ready && !problems.length) { 
+      // Only what is there when it first lands can touch the floor. That moment depends on the size, so it is found in two steps.
+      const p = propsAt(node, 0), landing = (below) => Math.sqrt((2 * Math.max(0, fall.floor - p.y - below)) / fall.g);
+      node.lands = landing(bottomOf(node, p, landing(0)));
+      const start = p.y + bottomOf(node, p, node.lands); node.fallFrom = (dy) => planFall(fall, start + dy); node.fall = node.fallFrom(0); }
   }
   // A group placed by its children alone has its origin in the frame's corner. Scaling or turning it on
   // entry about that corner would make it fly across the screen, so it uses its children's middle.
@@ -198,6 +205,10 @@ function compileElement(spec, where, ctx) {
   if (spec.loop > 0) {
     const late = Math.max(0, node.enter?.start ?? 0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite));
     if (late > spec.loop) ctx.notes.push(`${spec.id ? `"${spec.id}"` : where} loops every ${spec.loop}s, so its keys after that never play; use at for the start time and count key times from there`);
+  } else if (ctx.dur > 0) {
+    const last = Math.max(0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite)) + (Number(spec.at) || 0), note = `${called} has a key at ${num(last)}s, but the video ends at ${ctx.dur}s, so it never gets there`;
+    // Movement that runs on a little past the end is normal.
+    if (last > ctx.dur + Math.max(0.5, ctx.dur * 0.1) && !ctx.notes.includes(note)) ctx.notes.push(note);
   }
   return node;
 }
@@ -292,7 +303,7 @@ export function compileScene(input) {
   checkAudio(input.audio, problems);
   const defs = input.defs || {}, compiled = {}, active = new Set();
   const ctx = {
-    problems, defs, notes: [],
+    problems, defs, notes: [], dur: input.dur,
     resolveDef(ref, where) {
       if (active.has(ref)) { problems.push(`${where}: def "${ref}" uses itself`); return []; }
       if (!compiled[ref]) { active.add(ref); compiled[ref] = compileList(defs[ref], `defs.${ref}`, ctx); active.delete(ref); }
@@ -379,13 +390,16 @@ function tracePath(d) {
 
 /**
  * The box an element fills under matrix m, without strokes or effects. Children count as they are at their
- * start; with `steady`, those that come later or show only for a while are left out if others remain.
+ * start; given a time, those that cannot be seen then are left out.
  */
-function bounds(node, p, m, steady = false) {
+function bounds(node, p, m, at) {
   const { type } = node;
   if (node.children) {
-    const lasting = steady ? node.children.filter((c) => !c.spec.show && !(c.enter && c.enter.start + (c.spec.at ?? 0) > 0.05) && propsAt(c, 0).o > 0.001) : [];
-    return (lasting.length ? lasting : node.children).reduce((b, c) => { const q = propsAt(c, 0), inner = bounds(c, q, mul(m, matrixOf(q)), steady); return inner ? union(b, inner) : b; }, undefined);
+    return node.children.reduce((b, c) => {
+      if (at !== undefined && !showsAt(c, at)) return b;
+      const q = propsAt(c, 0), inner = bounds(c, q, mul(m, matrixOf(q)), at === undefined ? undefined : localTime(c.spec, at));
+      return inner ? union(b, inner) : b;
+    }, undefined);
   }
   if (type === 'circle' || type === 'ellipse') {
     const rx = type === 'circle' ? p.r : p.w / 2, ry = type === 'circle' ? p.r : p.h / 2, x = Math.hypot(m[0] * rx, m[2] * ry), y = Math.hypot(m[1] * rx, m[3] * ry);
@@ -399,7 +413,11 @@ function bounds(node, p, m, steady = false) {
   return (type === 'line' ? p.pts : tracePath(p.d)).reduce((b, [x, y]) => union(b, mapBox([x, y, x, y], m)), undefined);
 }
 /** How far an element reaches below its own y. */
-const bottomOf = (node, p) => bounds(node, p, matrixOf(p, 0, 0), true)?.[3] ?? 0;
+const bottomOf = (node, p, at) => (bounds(node, p, matrixOf(p, 0, 0), at) ?? bounds(node, p, matrixOf(p, 0, 0)))?.[3] ?? 0;
+function showsAt(node, t) {
+  const { show } = node.spec, lt = localTime(node.spec, t);
+  return !(show && (t < show[0] || t >= (show[1] ?? Infinity))) && !(node.enter && lt <= node.enter.start) && !(node.exit && lt >= node.exit.start + node.exit.length) && propsAt(node, lt).o > 0.001;
+}
 
 /** `lead` is how much of the time before 0 came from rep's stagger; anything earlier is before the element's start. */
 function propsAt(node, t, lead = 0) {
@@ -424,14 +442,14 @@ function propsAt(node, t, lead = 0) {
   if (node.fall) {
     const f = node.fall(t);
     if (p.rot || p.skew) p.land = [f.sx, f.sy]; else { p.sx *= f.sx; p.sy *= f.sy; }
-    p.y = f.bottom - bottomOf(node, p);
+    p.y = f.bottom - bottomOf(node, p, node.lands);
   }
   return p;
 }
 
 /** Gradients and filters are collected per frame and de-duplicated. */
 class Defs {
-  constructor() { this.map = new Map(); }
+  constructor() { this.map = new Map(); this.shadows = 0; }
   add(body) {
     if (!this.map.has(body)) this.map.set(body, `d${this.map.size}`);
     return `url(#${this.map.get(body)})`;
@@ -487,6 +505,7 @@ function effects(p, defs, box, [kx, ky] = [1, 1], exact = false) {
     input = 'g';
   }
   if (p.shadow) {
+    defs.shadows++;
     const [dx, dy, sd, color = '#0008'] = paintParts(p.shadow), v = (n, k) => num((parseFloat(n) || 0) * k);
     body += `<feGaussianBlur in="${input}" stdDeviation="${spread(Math.max(0, parseFloat(sd) || 0))}"/><feOffset dx="${v(dx, kx)}" dy="${v(dy, ky)}" result="s0"/><feFlood flood-color="${ink(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
   }
@@ -527,14 +546,15 @@ function onScreen(box, m, canvas, pad = 0) {
 /**
  * Cut an oversized filter region down to the part that can affect the picture. The renderer allocates
  * the whole region, so a blurred shape under a strong zoom could otherwise ask for hundreds of gigabytes.
- * Half a frame of margin is kept at most: only blurs wider than that could show a difference.
+ * Half a frame of margin is kept at most: only blurs wider than that could show a difference. Around other
+ * layers (`nested`) it has to be a little less, see FURTHEST.
  */
-function filterBox(box, m, canvas, reach, pad, always = false) {
+function filterBox(box, m, canvas, reach, pad, always = false, nested = true) {
   const b = mapBox(box, m), det = m[0] * m[3] - m[1] * m[2];
   if ((!always && b[2] - b[0] <= canvas[0] * 1.9 && b[3] - b[1] <= canvas[1] * 1.9) || Math.abs(det) < 1e-9) return box;
   const back = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
   const margin = Math.min(reach * zoomOf(m) + 2, Math.max(...canvas) / 2) + pad;
-  const [dx, dy] = [0, 1].map((i) => Math.min(margin, canvas[i] * FURTHEST)), v = mapBox([-dx, -dy, canvas[0] + dx, canvas[1] + dy], back);
+  const [dx, dy] = [0, 1].map((i) => (nested ? Math.min(margin, canvas[i] * FURTHEST) : margin)), v = mapBox([-dx, -dy, canvas[0] + dx, canvas[1] + dy], back);
   return [Math.max(box[0], v[0]), Math.max(box[1], v[1]), Math.min(box[2], v[2]), Math.min(box[3], v[3])];
 }
 
@@ -550,17 +570,19 @@ const invert = (m) => { const d = m[0] * m[3] - m[1] * m[2]; return Math.abs(d) 
  * A group with its opacity and effects. On a turned group, a region that covers the frame would start far
  * outside it, so there the region is set in screen coordinates: undo the parent's transform, then repeat it.
  */
-function layer(tf, inner, p, box, m, parent, canvas, pad, defs) {
+function layer(tf, inner, p, box, m, parent, canvas, pad, defs, shadowInside) {
   const see = p.o < 0.999 ? ` opacity="${num(p.o)}"` : '', reach = effectReach(p), b = mapBox(box, m), back = invert(parent);
   // The renderer blurs in screen directions, the small picture that glow.js makes in the element's own. Steeply skewed
-  // that shows, so the radius is then written as two numbers, which glow.js leaves alone.
-  const slant = Math.abs(m[0] * m[2] + m[1] * m[3]) > 0.35 * Math.hypot(m[0], m[1]) * Math.hypot(m[2], m[3]);
-  const cut = filterBox(box, m, canvas, reach, pad), own = effects(p, defs, cut, undefined, slant), limited = !own && see && reachesOut(b, canvas);
+  // that shows, as it does with uneven scale or a shadow inside on anything turned. The radius is then written as
+  // two numbers, which glow.js leaves alone.
+  const across = Math.hypot(m[0], m[1]), along = Math.hypot(m[2], m[3]), turned = Math.abs(m[1]) > 0.05 * across || Math.abs(m[2]) > 0.05 * along;
+  const exact = Math.abs(m[0] * m[2] + m[1] * m[3]) > 0.35 * across * along || (turned && Math.abs(across - along) > 0.05 * Math.max(across, along)) || (shadowInside && (turned || m[0] < 0 || m[3] < 0));
+  const nested = / (?:opacity|filter)="/.test(inner), cut = filterBox(box, m, canvas, reach, pad, false, nested), own = effects(p, defs, cut, undefined, exact), limited = !own && see && reachesOut(b, canvas);
   if (!(own ? cut !== box : limited) || !back || (Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9)) return `<g transform="${tf}"${see}${own || (limited ? layerLimit(box, m, canvas, pad, defs) : '')}>${inner}</g>`;
   const still = [1, 0, 0, 1, 0, 0], matrix = (q) => `matrix(${q.map((v) => Number(v.toPrecision(10))).join(' ')})`;
   // The renderer scales effects by these two factors, whatever the angle.
   const scale = [Math.hypot(m[0], m[2]), Math.hypot(m[1], m[3])];
-  const region = own ? effects(p, defs, filterBox(b, still, canvas, reach * zoomOf(m), pad), scale) : layerLimit(b, still, canvas, pad, defs);
+  const region = own ? effects(p, defs, filterBox(b, still, canvas, reach * zoomOf(m), pad, false, nested), scale, exact) : layerLimit(b, still, canvas, pad, defs);
   return `<g transform="${matrix(back)}"${see}${region}><g transform="${matrix(parent)}${tf}">${inner}</g></g>`;
 }
 
@@ -646,7 +668,9 @@ function shape(type, p, defs) {
       if (runs.length === 1 && !blend) return `<text xml:space="preserve" y="${num(y)}"${runs[0].attrs} text-anchor="${anchor}"${textSize(p)}${style(p, defs)}>${esc(line)}</text>`;
       const w = textWidth(line, p) - p.ls, x = { l: 0, r: -w }[p.anchor] ?? -w / 2, box = [x, y - p.size * 1.07, x + w, y + p.size * 0.26];
       // In real coordinates, so that outlines of this text can be reused: they have a different box of their own.
-      return drawRuns(runs, p, x, y, style(p, defs, false, box, box));
+      const look = style(p, defs, false, box, box);
+      // The renderer places a single run itself: it does not space the letters of every script, and knows which.
+      return runs.length === 1 ? `<text xml:space="preserve" y="${num(y)}"${runs[0].attrs} text-anchor="${anchor}"${textSize(p)}${look}>${esc(line)}</text>` : drawRuns(runs, p, x, y, look);
     }).join('');
   }
   // path and line
@@ -780,6 +804,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   if (p.o <= 0.001 || Math.abs(sx) < 1e-4 || Math.abs(sy) < 1e-4) return null;
   const cam = camera?.(p.depth), own = matrixOf(p);
   const local = cam ? mul(cam.m, own) : own, full = mul(parent, local);
+  const shadows = defs.shadows;
   let inner, box;
   if (node.children) {
     inner = '';
@@ -821,7 +846,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
   if (p.skew) tf += `skewX(${num(p.skew)})`;
   if (sx !== 1 || sy !== 1) tf += `scale(${num(sx)} ${num(sy)})`;
   if (p.px || p.py) tf += `translate(${num(-p.px)} ${num(-p.py)})`;
-  return { svg: layer(`${cam?.tf ?? ''}${tf}`, inner, p, box, full, parent, canvas, pad, defs), box: mapBox(box, local) };
+  return { svg: layer(`${cam?.tf ?? ''}${tf}`, inner, p, box, full, parent, canvas, pad, defs, defs.shadows > shadows), box: mapBox(box, local) };
 }
 
 function renderSvg(scene, t, scale = 1, canvas = [scene.W * scale, scene.H * scale]) {

@@ -99,7 +99,13 @@ export function mixPaint(a, b, t) {
   if (p.length === 1 && q.length === 1) return mixColor(p[0], q[0], t);
   if (p.length !== q.length || p[0] !== q[0]) return t < 0.5 ? a : b;
   const from = settleStops(p), to = settleStops(q);
-  return from.map((x, i) => (i === 0 ? x : /^-?[\d.]+$/.test(x) ? Number(x) + (Number(to[i]) - x) * t : mixColor(x, to[i], t, true))).join(' ');
+  const clear = (c) => { const v = parseColor(c); return !!v && !v.some(Boolean); };
+  return from.map((x, i) => {
+    if (i === 0) return x;
+    if (/^-?[\d.]+$/.test(x)) return Number(x) + (Number(to[i]) - x) * t;
+    if (clear(p[i]) && clear(q[i])) return 'none'; // takes the colours beside it when it is drawn
+    return mixColor(x, to[i], t, x !== p[i] || to[i] !== q[i]);
+  }).join(' ');
 }
 
 const PAINT = new Set(['fill', 'stroke', 'bg']), LISTS = new Set(['glow', 'shadow', 'dash']);
