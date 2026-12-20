@@ -11,7 +11,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 
 **Top level:** `dur` seconds and `el` elements, back to front (both required, or `scenes`, see below), `size` [1280,720] (portrait: [1080,1920]), `fps` 60, `bg` paint or `{"0":"#000","2":"#fff"}`, `cam`, `defs`, `audio` local file path or built-in sound `{"music":"calm","sfx":{"0.5":"pop"}}` (music: calm upbeat tense; sfx: pop whoosh click ding thud rise; `vol` 0-1 for music), `mblur` 0-1 motion blur (0.5 is film-like; slower to render).
 
-**Elements** (`t`). Shapes and text are centred on `x`,`y`; origin is top left, y points down. `pts` and `d` are relative to `x`,`y`. Default `fill` is white.
+**Elements** (`t`). Shapes and text are centred on `x`,`y`; origin is top left, y points down. `pts` and `d` are relative to `x`,`y`. Default `fill` is white, so give text on a light background a dark one.
 
 | t | properties |
 |---|---|
@@ -34,7 +34,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 
 **Gravity:** `"fall":{"floor":600,"bounce":0.7}` drops an element from its `y` at time 0 and bounces its underside on the floor line, with squash and stretch. Optional `g` 2400, `squash` 0.3. Delay the drop with the element's own `at` (add an `in` to hide it until then) and move it sideways with a parent group. Copies made by `rep` start at their own heights and land on the same floor (unless `rep` has `rot` or `s`).
 
-**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies; copy i (from 0) is shifted by i × `x`/`y` and delayed by i × `at` seconds. Also `cols` for a grid, filled row by row with `x` between columns and `y` between rows, `rot` and `s` per copy about the parent's origin (for a ring, offset the element inside a group placed at the ring's centre), `jit` [x,y] random scatter. Use it for rain, crowds, trees, stars. `jit` is plus or minus px, stable between renders and different for each element (group parts that belong together); a third value randomises the start by up to that many seconds. Steady rain: `{"t":"line","pts":[[0,0],[0,16]],"x":640,"y":200,"loop":0.8,"k":{"0":{"y":200},"0.8":{"y":600,"e":"in"}},"rep":{"n":50,"jit":[500,0,0.8]}}`.
+**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies; copy i (from 0) is shifted by i × `x`/`y` and delayed by i × `at` seconds. Also `cols` for a grid, filled row by row with `x` between columns and `y` between rows, `rot` and `s` per copy about the parent's origin (for a ring, offset the element inside a group placed at the ring's centre), `jit` [x,y] random scatter (inside `rep`, like the others). Use it for rain, crowds, trees, stars. `jit` is plus or minus px, stable between renders and different for each element (group parts that belong together); a third value randomises the start by up to that many seconds. Steady rain: `{"t":"line","pts":[[0,0],[0,16]],"x":640,"y":200,"loop":0.8,"k":{"0":{"y":200},"0.8":{"y":600,"e":"in"}},"rep":{"n":50,"jit":[500,0,0.8]}}`.
 
 **Copies with different values:** `rep.vals` lists one value per copy, so a whole chart takes three elements. With `n`, shorter lists repeat: confetti is `"rep":{"n":80,"jit":[600,0,2],"vals":{"fill":["#f80","#08f","#fff"]}}`.
 ```json
@@ -54,7 +54,7 @@ For cards and other groups, names starting with `$` fill placeholders anywhere i
  {"t":"circle","r":20,"fill":"$c"},{"t":"text","text":"$deg°","size":30,"y":55}]}
 ```
 
-**Several scenes:** for longer videos, give `scenes` instead of `dur`. Each has its own clock from 0, its own `bg`, normal coordinates, and `in`: how it replaces the scene before (default `fade 0.5`; also `left right rise drop zoom blur`, or `cut`). `sfx` times count from the scene's start. Elements need no `out`. Top-level `el` is drawn over all scenes (a logo); `cam` is not available.
+**Several scenes:** for longer videos, give `scenes` instead of `dur`. Each has its own clock from 0, its own `bg`, normal coordinates, and `in`: how it replaces the scene before (default `fade 0.5`; the first one is there at once unless it has `in`; also `left right rise drop zoom blur`, or `cut`). `sfx` times count from the scene's start. Elements need no `out`. Top-level `el` is drawn over all scenes (a logo); `cam` is not available.
 ```json
 {"audio":{"music":"calm"},"scenes":[
  {"dur":4,"bg":"#123","el":[{"t":"text","text":"Boil water","x":640,"y":360,"in":"rise 0.3"}]},
