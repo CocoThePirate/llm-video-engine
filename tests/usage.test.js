@@ -4,7 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createVideo, previewSheet, ROOT } from '../src/pipeline.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { cleanStale, createVideo, previewSheet, ROOT } from '../src/pipeline.js';
 
 const scene = { dur: 0.5, size: [64, 64], el: [{ t: 'circle', r: 9, x: 32, y: 32 }] }, windows = process.platform === 'win32';
 const folder = (t) => { const dir = mkdtempSync(join(tmpdir(), 'lve-usage-')); t.after(() => rmSync(dir, { recursive: true, force: true })); writeFileSync(join(dir, 'scene.json'), JSON.stringify(scene)); return dir; };
@@ -26,6 +28,16 @@ test('previews: only sensible times, only pictures, and never in place of a vide
   chmodSync(output, 0o444);
   const again = await previewSheet(scene, { output }); if (windows) { assert.equal(again.path, join(dir, 'a-2.jpg')); assert.match(again.notes.join(), /could not be replaced.*saved as/); }
   chmodSync(output, 0o666); assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith('.lve')), []);
+});
+
+test('two servers do not see each other\'s previews, and old previews are tidied', async (t) => {
+  const start = async () => { const c = new Client({ name: 'usage', version: '1' }); await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'src', 'mcp.js')] })); t.after(() => c.close()); return c; };
+  const look = async (c, bg) => JSON.parse((await c.callTool({ name: 'preview_video', arguments: { scene: { ...scene, bg } } })).content[0].text).path;
+  const [a, b] = await Promise.all([start(), start()]), [red, blue] = await Promise.all([look(a, '#f00'), look(b, '#00f')]);
+  t.after(() => { for (const f of [red, blue]) rmSync(f, { force: true }); });
+  assert.notEqual(red, blue); const first = readFileSync(red); await look(b, '#0f0'); assert.deepEqual(readFileSync(red), first);
+  const gone = spawnSync(process.execPath, ['-e', '']).pid, old = join(ROOT, 'output', `preview-mcp-${gone}.jpg`); writeFileSync(old, 'x');
+  await cleanStale(folder(t)); assert.ok(!existsSync(old)); assert.ok(existsSync(red)); // the servers are still running
 });
 
 test('the command line says what it does not understand', (t) => {
