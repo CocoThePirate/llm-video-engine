@@ -29,6 +29,11 @@ test('mistakes in thrown copies are listed like any others', () => {
   assert.match(problems({ t: 'circle', r: 9, clip: 'blob 3' }), /el\[0\].*clip/); assert.match(problems({ t: 'line', pts: [1, 2] }), /el\[0\].*pts/);
 });
 
+test('a mistake in a shape that changes is listed too', () => {
+  const k = { 1: { d: 'circle 50' }, 1.2: { d: 'circle 20' } }; assert.throws(() => compileScene({ dur: 3, el: [{ t: 'path', d: 'x', k }] }), (e) => e instanceof SceneError && /el\[0\].*unknown path command "x"/.test(e.message));
+  assert.throws(() => compileScene({ dur: 3, el: [{ t: 'path', d: 'circle 20', k: { ...k, 1: { d: 'x' } } }] }), SceneError);
+});
+
 test('every copy with a text of its own that a clip cuts off gets its note', () => {
   const texts = ['A rather long message', 'Second long message', 'Third long message'];
   const { warnings } = compileScene({ dur: 4, el: [{ t: 'group', x: 640, y: 360, clip: 'rect 200 300 20', el: [{ t: 'text', size: 30, y: -80, rep: { y: 80, vals: { text: texts } } }] }] });

@@ -176,7 +176,7 @@ function compileElement(spec, where, ctx) {
     ctx.notes.push(note);
   }
   // A piano key that is pressed at 7s and back at 7.3s sank for seven seconds, because its starting value counts as a key at 0.
-  for (const p of spec.loop > 0 ? [] : Object.keys(tracks)) {
+  for (const p of spec.loop > 0 || problems.length ? [] : Object.keys(tracks)) { // a shape with a mistake in it cannot be blended
     const keys = Object.entries(spec.k).filter(([, c]) => c?.[p] !== undefined).map(([time, c]) => [Number(time), c[p], c.e]).sort((a, b) => a[0] - b[0]);
     if (spec[p] !== undefined && keys[0]?.[0] > 0) keys.unshift([0, spec[p]]);
     if (keys.length < 3 || keys[0][0] !== 0 || ctx.oneKey.has(`${where} slow`)) continue;
