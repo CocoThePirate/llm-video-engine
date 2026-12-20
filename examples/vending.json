@@ -1,0 +1,14 @@
+{"dur":8,"bg":"lin 90 #fde68a #fb923c","audio":{"music":"upbeat","sfx":{"1.2":"click","3.4":"thud","5.2":["pop","ding"]}},"el":[
+{"t":"rect","x":640,"y":670,"w":1280,"h":100,"fill":"#7c2d12"},
+{"id":"machine","t":"group","x":400,"y":360,"shadow":"0 10 16 #0005","el":[
+ {"t":"rect","w":340,"h":520,"cr":24,"fill":"#dc2626"},
+ {"id":"window","t":"group","x":-30,"y":-50,"clip":"rect 220 340 14","el":[
+  {"t":"rect","w":220,"h":340,"fill":"#1e293b"},
+  {"t":"rect","w":34,"h":62,"cr":8,"x":-66,"y":-110,"rep":{"n":9,"x":66,"y":100,"cols":3,"vals":{"fill":["#22c55e","#38bdf8","#f472b6"]}}},
+  {"id":"can","t":"rect","w":34,"h":62,"cr":8,"y":90,"fill":"#facc15","k":{"2":{"y":90},"3":{"y":260,"e":"in"}}},
+  {"t":"path","d":"M-200 -170L-120 -170L-40 170L-120 170Z","fill":"#ffffff22"}]},
+ {"t":"rect","x":-30,"y":190,"w":220,"h":70,"cr":10,"fill":"#0f172a"},
+ {"t":"circle","r":14,"x":125,"y":-60,"fill":"#fde047","rep":{"n":4,"y":44,"cols":1},"k":{"1.2":{"s":1},"1.3":{"s":0.8},"1.5":{"s":1}}}]},
+{"id":"rolled","t":"group","x":390,"y":552,"at":3.4,"in":"fade 0 0.05","spin":300,"fly":{"speed":520,"angle":-35,"floor":620,"bounce":0.45},"el":[{"t":"rect","w":34,"h":62,"cr":8,"fill":"#facc15"},{"t":"rect","w":34,"h":14,"fill":"#ea580c"}]},
+{"t":"rect","w":12,"h":12,"x":900,"y":330,"at":5.2,"spin":400,"fly":{"speed":620,"spread":70,"g":900,"floor":622,"bounce":0.3},"rep":{"n":36,"vals":{"fill":["#22c55e","#38bdf8","#f472b6","#facc15"]}}},
+{"id":"title","t":"text","text":"Ice cold!","x":900,"y":230,"size":110,"weight":900,"fill":"#7c2d12","in":"pop 5.2 0.5"}]}
