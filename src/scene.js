@@ -340,33 +340,54 @@ const toss = (node, side, slow, sink = node.sink ?? 0) => ({ toss: [side, slow],
  * How far an element reaches below its origin. Its outline is taken once and only moved, turned and scaled after that:
  * 500 flipping stars ask hundreds of times each. Where the shape itself changes, it is measured every time.
  */
-const RESHAPING = ['r', 'w', 'h', 'cr', 'd', 'pts', 'text', 'size', 'n', 'weight', 'ls', 'clip', 'wrap'], SHAPING = [...RESHAPING, 'sx', 'sy', 'skew', 'px', 'py', 'base'];
+const RESHAPING = ['r', 'w', 'h', 'cr', 'd', 'pts', 'text', 'size', 'n', 'weight', 'ls', 'wrap'], SHAPING = [...RESHAPING, 'clip', 'sx', 'sy', 'skew', 'px', 'py', 'base'];
 const changes = (node, names) => names.some((k) => node.tracks[k] || node.osc.some(([o]) => o === k));
 function lowOf(node, p) {
-  if (node.foot === undefined) node.foot = changes(node, RESHAPING) ? null : footOf(node, p, node.body) ?? footOf(node, p) ?? null;
-  return node.foot ? node.foot(matrixOf(p, 0, 0)) : bottomOf(node, p, node.body);
+  if (node.foot === undefined) node.foot = changes(node, RESHAPING) ? null : { body: contentFoot(node, p, node.body), all: node.body && contentFoot(node, p), edges: new WeakMap() };
+  if (!node.foot) return bottomOf(node, p, node.body);
+  const { body, all, edges } = node.foot, m = matrixOf(p, 0, 0); if (p.clip !== undefined && !edges.has(p)) edges.set(p, edgeOf(p)); // a window that opens changes only its own edge
+  const low = (inner) => (p.clip === undefined ? inner(m) : within(inner, edges.get(p), m)), y = low(body); if (y > -Infinity) return y;
+  const whole = all ? low(all) : y; return whole > -Infinity ? whole : 0;
 }
-/** A function from a matrix to the lowest point under it, the same as the bottom of `bounds`. */
+/** The lowest point of what is seen through a clip. Nothing is, if the two boxes do not meet: measured along both axes by swapping and negating them. */
+function within(inner, edge, m) {
+  const y = Math.min(inner(m), edge(m)), [a, b, c, d, e, f] = m; if (y === -Infinity) return y;
+  const x = [b, a, d, c, f, e], up = m.map((v) => -v), back = x.map((v) => -v);
+  return y + Math.min(inner(up), edge(up)) > 1e-6 && Math.min(inner(x), edge(x)) + Math.min(inner(back), edge(back)) > 1e-6 ? y : -Infinity;
+}
+const edgeOf = (p) => lowest(hull(clipOf(p).loops().flat()));
+function lowest(points, rx = 0, ry = rx) {
+  if (points.length < 9) return (m) => { let y = -Infinity; for (const q of points) { const v = m[1] * q[0] + m[3] * q[1]; if (v > y) y = v; } return y + m[5] + Math.hypot(m[1] * rx, m[3] * ry); };
+  // Going round a hull it only rises to the lowest point and falls after it. From one step to the next that point hardly moves, so the search starts at the last one.
+  const n = points.length, last = [0, 0, 0, 0];
+  return (m) => {
+    const k = (m[1] < 0 ? 1 : 0) + (m[3] < 0 ? 2 : 0), at = (i) => m[1] * points[i][0] + m[3] * points[i][1]; let i = last[k], y = at(i);
+    for (const step of [1, n - 1]) for (let j = (i + step) % n, v = at(j), left = n; left > 0 && v > y; left--) { i = j; y = v; j = (i + step) % n; v = at(j); }
+    last[k] = i; return y + m[5];
+  };
+}
+/** A function from a matrix to the lowest point under it, the same as the bottom of `bounds`; -Infinity where nothing is seen. */
 function footOf(node, p, body) {
-  let low;
-  const lowest = (points, rx = 0, ry = rx) => (m) => { let y = -Infinity; for (const q of points) { const v = m[1] * q[0] + m[3] * q[1]; if (v > y) y = v; } return y + m[5] + Math.hypot(m[1] * rx, m[3] * ry); };
+  const inner = contentFoot(node, p, body); if (p.clip === undefined) return inner;
+  const edge = edgeOf(p); return (m) => within(inner, edge, m);
+}
+/** The same without the element's own clip. */
+function contentFoot(node, p, body) {
   if (node.children) {
-    const parts = node.children.flatMap((c, i) => { const own = body && partOf(body, c, i); if (body && !own) return []; const q = propsAt(c, 0), f = footOf(c, q, own); return f ? [[matrixOf(q), f]] : []; });
-    if (!parts.length) return undefined;
-    low = (m) => { let y = -Infinity; for (const [own, f] of parts) y = Math.max(y, f(mul(m, own))); return y; };
-  } else if (node.type === 'circle') low = lowest([[0, 0]], p.r);
-  else if (node.type === 'ellipse') low = lowest([[0, 0]], p.w / 2, p.h / 2);
-  else if (node.type === 'rect') { const r = cornerOf(p), x = p.w / 2 - r, y = p.h / 2 - r; low = lowest([[-x, -y], [x, -y], [x, y], [-x, y]], r); }
-  else if (node.type === 'text') { const b = fullBounds(node, p, [1, 0, 0, 1, 0, 0]); low = lowest([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]); }
-  else low = lowest(hull(node.type === 'line' ? p.pts : tracePath(p.d)));
-  if (p.clip === undefined) return low;
-  const edge = lowest(hull(clipOf(p).loops().flat())), inner = low; return (m) => Math.min(inner(m), edge(m));
+    const parts = node.children.flatMap((c, i) => { const own = body && partOf(body, c, i); if (body && !own) return []; const q = propsAt(c, 0); return [[matrixOf(q), footOf(c, q, own)]]; });
+    return (m) => { let y = -Infinity; for (const [own, f] of parts) y = Math.max(y, f(mul(m, own))); return y; };
+  }
+  if (node.type === 'circle') return lowest([[0, 0]], p.r);
+  if (node.type === 'ellipse') return lowest([[0, 0]], p.w / 2, p.h / 2);
+  if (node.type === 'rect') { const r = cornerOf(p), x = p.w / 2 - r, y = p.h / 2 - r; return lowest([[-x, -y], [x, -y], [x, y], [-x, y]], r); }
+  if (node.type === 'text') { const b = fullBounds(node, p, [1, 0, 0, 1, 0, 0]); return lowest([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]); }
+  return lowest(hull(node.type === 'line' ? p.pts : tracePath(p.d)));
 }
 const cornerOf = (p) => Math.max(0, Math.min(p.cr ?? 0, Math.abs(p.w) / 2, Math.abs(p.h) / 2));
 /** The points that others lie between, which are all that can be lowest. */
 function hull(points) {
   const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (sorted.length < 4) return sorted;
-  const half = (list) => { const out = []; for (const q of list) { while (out.length > 1 && (out.at(-1)[0] - out.at(-2)[0]) * (q[1] - out.at(-2)[1]) - (out.at(-1)[1] - out.at(-2)[1]) * (q[0] - out.at(-2)[0]) <= 0) out.pop(); out.push(q); } return out; };
+  const half = (list) => { const out = []; for (const q of list) { while (out.length > 1 && (out.at(-1)[0] - out.at(-2)[0]) * (q[1] - out.at(-2)[1]) - (out.at(-1)[1] - out.at(-2)[1]) * (q[0] - out.at(-2)[0]) <= 1e-6) out.pop(); out.push(q); } return out.slice(0, -1); }; // no point twice, and none on a straight line
   return [...half(sorted), ...half(sorted.toReversed())];
 }
 /** The flight of one copy. With a floor, what turns ends on one of its sides, on a long one if it has any. */
@@ -387,8 +408,15 @@ function throwOf(node, side, slow, sink = 0) {
   if (spin && flight.rest !== undefined) {
     const [lying, upright] = [high(box(0)), high(box(90))], [step, first] = node.type === 'text' ? [360, 0] : lying < upright * 0.8 ? [180, 0] : upright < lying * 0.8 ? [180, 90] : [90, 0];
     const was = pose(flight.rest).rot, all = first + step * Math.round((was + spin * flight.rest - first) / step) - was;
-    // It turns until it rests, and when it rests depends on how it turns.
-    for (let i = 0; i < 8 && flight.rest !== undefined && !(Math.abs(flight.rest - turn?.until) < 0.02); i++) { turn = { all, until: flight.rest }; flight = fit((t) => turnedBy(turn, t)); }
+    // It turns until it rests, and when it rests depends on how it turns. Sometimes no moment fits, as one more bounce comes or goes. Then it stops turning a little before, never after.
+    let lo, hi = Infinity;
+    const attempt = (until) => { const now = { all, until }, f = fit((t) => turnedBy(now, t)); if (f.rest === undefined) return undefined; if (f.rest < until - 0.02) hi = Math.min(hi, until); else if (!lo || until > lo.turn.until) lo = { turn: now, f }; return f.rest; };
+    for (let i = 0, at = flight.rest; i < 14 && at !== undefined; i++) {
+      const rest = attempt(at); if (rest === undefined || Math.abs(rest - at) < 0.02) break;
+      const from = lo?.turn.until ?? 0; if (hi - from < 0.02) break;
+      at = hi === Infinity || (i < 4 && rest > from && rest < hi) ? rest : (from + hi) / 2;
+    }
+    if (!lo) attempt(0); if (lo) ({ turn, f: flight } = lo);
   }
   return Object.assign(flight, { ground, turn, moves: moves || flight.lifted });
 }
@@ -413,7 +441,7 @@ function repeat(nodes, rep, where, ctx) {
   // its own, or confetti written as one element per colour would fall in identical clumps.
   const own = jit.some(Boolean) || nodes.some((node) => node.fly) ? (ctx.scatters = (ctx.scatters ?? -1) + 1) : 0;
   const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + (salt + own * 4) * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
-  const sound = !ctx.problems.length; let short = 0; // a throw needs valid shapes, and what is wrong is reported below
+  const sound = !ctx.problems.length, short = [], noted = nodes.some((node) => node.flight?.missed); // a throw needs valid shapes, and what is wrong is reported below. A middle throw that is too weak has its own note
   const bursts = nodes.map((node) => sound && n * node.weight <= LIMITS.shapes && scatters(node)); // what is too much is refused below, not copied first
   const copies = Array.from({ length: n }, (_, i) => {
     let node = nodes[i % nodes.length];
@@ -423,7 +451,7 @@ function repeat(nodes, rep, where, ctx) {
     // Directions are spread evenly but in no order, or copies that start one after another would sweep from side to side.
     const sink = rot || s !== 1 ? 0 : dy;
     if (node.fly && sound) node = { ...node, thrown: true, ...toss(node, ((i + 1) * 0.6180339887 + own * 0.37) % 1, (rand(i, 0.5) + 1) / 2, sink) };
-    if (node.flight?.missed) short++;
+    if (node.flight?.missed) short.push(node.fly.floor);
     // Falling and thrown copies start at different heights but share one floor.
     if (node.fallFrom && dy && !rot && s === 1) { node = { ...node, fall: node.fallFrom(dy) }; dy = 0; }
     return {
@@ -431,8 +459,8 @@ function repeat(nodes, rep, where, ctx) {
       spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i + (jit[2] || 0) * (rand(i, 3) + 1) / 2, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: dy },
     };
   });
-  const first = nodes[0]; // when the middle throw is too weak as well, that is noted already
-  if (short && !first.flight?.missed) ctx.notes.push(`${short} of the ${n} copies of ${first.spec.id ? `"${first.spec.id}"` : first.where} are thrown too slowly to get up to their "floor" at y ${first.fly?.floor}, because copies fly at different speeds, so they fall past it; give them more speed or a lower floor`);
+  const first = nodes[0];
+  if (short.length && !noted) ctx.notes.push(`${short.length} of the ${n} copies of ${first.spec.id ? `"${first.spec.id}"` : first.where} are thrown too slowly to get up to their "floor" at y ${[...new Set(short)].slice(0, 3).join(' or ')}, because copies fly at different speeds, so they fall past it; give them more speed or a lower floor`);
   return copies;
 }
 
@@ -1147,7 +1175,7 @@ function shortBackdrops(scene) {
 
 function audit(scene) {
   // Looks are at most 0.13 s apart up to 40 s, so a note does not depend on how long the rest of the video is.
-  const { W, H, dur } = scene, samples = Math.max(60, Math.ceil(Math.min(300, dur * 7.5, 60_000 / scene.shapes))), clipped = new Map(), overlaps = new Map(), cutting = new Map(), seen = new Set();
+  const { W, H, dur } = scene, samples = Math.max(60, Math.ceil(Math.min(300, dur * 7.5, 60_000 / scene.shapes))), clipped = new Map(), overlaps = new Map(), cutting = new Map(), seen = new Set(), ids = new Map(), numberOf = (node) => ids.get(node) ?? (ids.set(node, ids.size), ids.size - 1);
   // A title "Pulse One" and the same words on the watch below it: then the place in the scene tells which is meant.
   const symbol = (x) => !/[\p{L}\p{N}]{2}/u.test(x.text);
   const short = (x) => (x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24), places = new Map();
@@ -1157,9 +1185,9 @@ function audit(scene) {
     canvas.texts = []; canvas.alpha = 1; canvas.seen = seen;
     renderSvg(scene, (dur * (i + 0.5)) / samples, 1, canvas);
     const texts = canvas.texts.filter((x) => x.alpha > 0.6);
-    const nth = new Map(); // copies come from one place in the scene, and each stands in a place of its own
+    const nth = new Map(); // copies that look alike are one node, and each stands in a place of its own
     for (const x of texts) {
-      const n = nth.get(x.node.where) ?? 0, key = `${x.node.where} ${n}`, c = cutting.get(key) ?? { x, still: true, over: 0, at: x.cut?.at }; nth.set(x.node.where, n + 1);
+      const n = nth.get(x.node) ?? 0, key = `${numberOf(x.node)} ${n}`, c = cutting.get(key) ?? { x, still: true, over: 0, at: x.cut?.at }; nth.set(x.node, n + 1);
       c.still &&= Boolean(x.cut) && Math.hypot(x.cut.at[0] - c.at[0], x.cut.at[1] - c.at[1]) < 3; c.over = Math.max(c.over, x.cut?.over ?? 0); cutting.set(key, c);
     }
     for (const x of texts) {
