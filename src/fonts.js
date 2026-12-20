@@ -3,15 +3,49 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 
-// resvg reloads fonts on every render. Scanning all system fonts costs hundreds of
-// milliseconds a frame, so name the few files we use and only scan when none exist.
+// resvg reloads its fonts for every image, so a frame should name only the files it needs.
+// Scanning all system fonts costs hundreds of milliseconds; that is the last resort.
+const found = (dir, files) => files.map((f) => join(dir, f)).filter((f) => existsSync(f));
 const WIN = join(process.env.WINDIR || 'C:\\Windows', 'Fonts');
-const FONT_FILES = [
-  ...['segoeui', 'segoeuib', 'seguisb', 'seguibl', 'ariblk', 'georgia', 'georgiab', 'consola', 'consolab'].map((f) => join(WIN, `${f}.ttf`)),
-  '/System/Library/Fonts/Helvetica.ttc', '/System/Library/Fonts/Menlo.ttc', '/System/Library/Fonts/Supplemental/Arial Black.ttf', '/System/Library/Fonts/Supplemental/Georgia.ttf',
-  ...['DejaVuSans', 'DejaVuSans-Bold', 'DejaVuSerif', 'DejaVuSansMono'].map((f) => `/usr/share/fonts/truetype/dejavu/${f}.ttf`),
-].filter((f) => existsSync(f));
-export const textFonts = { loadSystemFonts: FONT_FILES.length === 0, fontFiles: FONT_FILES, defaultFontFamily: process.platform === 'win32' ? 'Segoe UI' : undefined };
+const ALL = [
+  ...found(WIN, ['segoeui.ttf', 'segoeuib.ttf', 'seguisb.ttf', 'seguibl.ttf', 'ariblk.ttf', 'georgia.ttf', 'georgiab.ttf', 'consola.ttf', 'consolab.ttf']),
+  ...found('/System/Library/Fonts', ['Helvetica.ttc', 'Menlo.ttc', 'Supplemental/Arial Black.ttf', 'Supplemental/Georgia.ttf']),
+  ...found('/usr/share/fonts/truetype/dejavu', ['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf', 'DejaVuSerif.ttf', 'DejaVuSansMono.ttf']),
+];
+const defaults = { defaultFontFamily: process.platform === 'win32' ? 'Segoe UI' : undefined };
+export const textFonts = { loadSystemFonts: ALL.length === 0, fontFiles: ALL, ...defaults };
+
+// On Windows the exact file for each family and weight is known. Weights follow CSS matching.
+const FACES = [
+  [/Segoe UI/, (w) => (w <= 500 ? 'segoeui.ttf' : w === 600 ? 'seguisb.ttf' : w === 700 ? 'segoeuib.ttf' : 'seguibl.ttf')],
+  [/Georgia/, (w) => (w <= 500 ? 'georgia.ttf' : 'georgiab.ttf')],
+  [/Consolas/, (w) => (w <= 500 ? 'consola.ttf' : 'consolab.ttf')],
+  [/Arial Black/, () => 'ariblk.ttf'],
+];
+const EXTRA = [
+  [/[^\u0000-\u024f\u2000-\u206f\u20ac\u2122]/, ['seguisym.ttf', 'seguiemj.ttf']],
+  [/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/, ['msyh.ttc', 'YuGothM.ttc']],
+  [/[\u1100-\u11ff\uac00-\ud7af]/, ['malgun.ttf']],
+];
+const choices = new Map();
+
+/** resvg font options holding only what this SVG uses. */
+export function fontsFor(svg) {
+  if (!svg.includes('<text')) return { loadSystemFonts: false };
+  if (process.platform !== 'win32' || !ALL.length) return textFonts;
+  const files = new Set();
+  for (const [, family, weight] of svg.matchAll(/font-family="(?:&#39;)?([^"&,]+)[^"]*" font-weight="(\d+)"/g)) {
+    const face = FACES.find(([name]) => name.test(family));
+    if (face) files.add(face[1](Number(weight)));
+  }
+  for (const [chars, extra] of EXTRA) if (chars.test(svg)) extra.forEach((f) => files.add(f));
+  const key = [...files].sort().join();
+  if (!choices.has(key)) {
+    const paths = found(WIN, [...files]);
+    choices.set(key, files.size && paths.length ? { loadSystemFonts: false, fontFiles: paths, ...defaults } : textFonts);
+  }
+  return choices.get(key);
+}
 
 export const FONTS = {
   sans: "'Segoe UI', 'Helvetica Neue', Arial, 'DejaVu Sans', sans-serif",
@@ -32,7 +66,8 @@ function rightEdge(text, attrs) {
   const key = `${attrs}|${text}`;
   let v = cache.get(key);
   if (v === undefined) {
-    const b = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text xml:space="preserve" font-size="100"${attrs}>${esc(text)}</text></svg>`, { font: textFonts }).getBBox();
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text xml:space="preserve" font-size="100"${attrs}>${esc(text)}</text></svg>`;
+    const b = new Resvg(svg, { font: fontsFor(svg) }).getBBox();
     v = b ? b.x + b.width : 0;
     if (cache.size > 5000) cache.clear();
     cache.set(key, v);

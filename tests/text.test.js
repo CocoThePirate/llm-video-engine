@@ -60,3 +60,16 @@ test('clipped text is reported; fitting, off-screen and wrapped text is not', ()
 test('bad preset and split values are explained', () => {
   for (const el of [text({ in: 'swoosh 1' }), text({ in: 'pop soon' }), text({ split: 'letters' })]) assert.throws(() => svg(el, 0), /name start duration|must be "char"/);
 });
+
+test('loading only the needed font files draws exactly the same text', async () => {
+  const { Resvg } = await import('@resvg/resvg-js');
+  const { fontsFor, textFonts, FONTS } = await import('../src/fonts.js');
+  const draw = (s, font) => new Resvg(s, { font }).render().pixels;
+  for (const font of Object.keys(FONTS)) for (const weight of [300, 400, 500, 600, 700, 800, 900]) {
+    const s = svg(text({ font, weight, text: 'Sphinx of 12 quartz', size: 50, x: 320, y: 45 }), 0, { size: [640, 90] });
+    const want = draw(s, textFonts), got = draw(s, fontsFor(s));
+    assert.ok(want.some((v, i) => i % 4 === 0 && v > 200), `${font} ${weight} drew nothing`);
+    assert.ok(Buffer.compare(want, got) === 0, `${font} ${weight} differs`);
+  }
+  assert.throws(() => svg(text({ font: 'Papyrus' }), 0), /font must be sans, serif, mono, display/);
+});

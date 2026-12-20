@@ -1,7 +1,7 @@
 // Scene compiler: validates the compact JSON spec and turns any time t into an SVG string.
 import { makeTrack, parseColor, EASES } from './tween.js';
 import { parsePath, pathLength, pointAt, toD } from './path.js';
-import { esc, fontAttrs, layoutPieces, textWidth, wrapText } from './fonts.js';
+import { esc, fontAttrs, FONTS, layoutPieces, textWidth, wrapText } from './fonts.js';
 import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
 import { checkAudio } from './audio.js';
@@ -68,7 +68,8 @@ function badValue(p, v) {
     return parts.length >= n && parts.length <= n + 1 && parts.slice(0, n).every((q) => Number.isFinite(Number(q))) && (parts.length === n || isColor(parts[n])) ? undefined : `must look like ${p === 'glow' ? '"30 #ffd98a"' : '"4 6 10 #0008"'}`;
   }
   if (p === 'text') return ['string', 'number'].includes(typeof v) ? undefined : 'must be a string';
-  if (['d', 'along', 'font', 'anchor', 'ref', 'id', 'in', 'out', 'split'].includes(p)) return typeof v === 'string' ? undefined : 'must be a string';
+  if (p === 'font') return Object.hasOwn(FONTS, v) ? undefined : `must be ${Object.keys(FONTS).join(', ')}`;
+  if (['d', 'along', 'anchor', 'ref', 'id', 'in', 'out', 'split'].includes(p)) return typeof v === 'string' ? undefined : 'must be a string';
   return undefined;
 }
 
@@ -328,7 +329,7 @@ function effects(p, defs, box) {
     body += `<feGaussianBlur in="${input}" stdDeviation="${num(Math.max(0, parseFloat(sd) || 0))}"/><feOffset dx="${v(dx)}" dy="${v(dy)}" result="s0"/><feFlood flood-color="${esc(color)}"/><feComposite in2="s0" operator="in" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="${input}"/></feMerge>`;
   }
   if (!body) return '';
-  return ` filter="${defs.add(`<filter id="ID" filterUnits="userSpaceOnUse" x="${num(box[0])}" y="${num(box[1])}" width="${num(box[2] - box[0])}" height="${num(box[3] - box[1])}">${body}</filter>`)}"`;
+  return ` filter="${defs.add(`<filter id="ID" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${num(box[0])}" y="${num(box[1])}" width="${num(box[2] - box[0])}" height="${num(box[3] - box[1])}">${body}</filter>`)}"`;
 }
 
 // Affine matrices [a b c d e f] and boxes [x0 y0 x1 y1], used to leave out anything off screen.

@@ -77,7 +77,7 @@ test('scene: a def that uses itself is rejected instead of hanging', () => {
 });
 
 test('scene: text and attributes are escaped', () => {
-  const svg = compileScene({ dur: 1, el: [{ t: 'text', text: '<a & "b">', font: '"/><script>' }] }).svgAt(0);
+  const svg = compileScene({ dur: 1, el: [{ t: 'text', text: '<a & "b">', id: '"/><script>' }] }).svgAt(0);
   assert.ok(svg.includes('<text') && !svg.includes('<script>') && !svg.includes('<a &'));
   assert.match(problems({ dur: 1, el: [rect({ fill: '"/><script>' })] }), /must be a colour/);
 });
