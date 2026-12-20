@@ -196,7 +196,13 @@ function compileElement(spec, where, ctx) {
   }
   const outer = ctx.stroked;
   ctx.stroked ||= type === 'group' && (spec.stroke !== undefined || !!tracks.stroke);
-  if (type === 'group') node.children = compileList(spec.el, `${name}.el`, ctx);
+  if (type === 'group') {
+    // What is in a group that starts late has only the rest of the time.
+    const { dur, waits = 0 } = ctx, wait = Number(spec.at) || 0;
+    ctx.dur = dur - wait; ctx.waits = waits + wait;
+    node.children = compileList(spec.el, `${name}.el`, ctx);
+    ctx.dur = dur; ctx.waits = waits;
+  }
   ctx.stroked = outer;
   if (type === 'use') {
     if (!Object.hasOwn(ctx.defs, spec.ref ?? '')) problems.push(`${name}: no def named "${spec.ref}"`);
@@ -241,8 +247,8 @@ function compileElement(spec, where, ctx) {
     const from = pointAt(String(spec.along), 0);
     if ((spec.x || spec.y) && Math.hypot(from.x - (spec.x ?? 0), from.y - (spec.y ?? 0)) < 3) ctx.notes.push(`${called}: "along" is added to x and y, so this path starts at twice its position; leave out x and y, or start the path at 0 0`);
   }
-  const lasts = where.startsWith('defs.') ? ctx.longest ?? ctx.dur : ctx.dur;
-  if (spec.at > 0 && node.enter?.start > 0 && spec.at + node.enter.start >= lasts) node.late = num(spec.at + node.enter.start);
+  const shared = where.startsWith('defs.'), lasts = shared ? ctx.longest ?? ctx.dur : ctx.dur, waits = shared ? 0 : ctx.waits ?? 0, own = spec.at > 0 ? spec.at : 0;
+  if ((own || waits > 0) && node.enter?.start > 0 && own + node.enter.start >= lasts) node.late = { time: num(waits + own + node.enter.start), from: own ? 'its "at"' : 'the "at" of the group around it' };
   if (spec.loop > 0) {
     const late = Math.max(0, ...Object.keys(spec.k || {}).map(Number).filter(Number.isFinite)), once = (note) => { if (!ctx.oneKey.has(`${where} loop`)) ctx.notes.push(note); ctx.oneKey.add(`${where} loop`); };
     if (node.enter?.start >= spec.loop) once(`${called} loops every ${spec.loop}s, but its "in" starts ${node.enter.start}s into each round, so it is never seen; "in" counts from "at", so start it at 0`);
@@ -391,7 +397,7 @@ function compileScenes({ list }, shared, [W, H], ctx) {
   const whole = ctx.dur; ctx.longest = Math.max(...list.map(({ scene }) => scene.dur));
   const nodes = list.flatMap(({ where, scene, start, name, length }, i) => {
     const next = list[i + 1], bg = scene.bg ?? shared(0);
-    ctx.dur = scene.dur;
+    ctx.dur = start + scene.dur; ctx.waits = -start; // the group of a scene begins at its start
     const show = [start, ...(next ? [next.start + next.length] : [])], slides = length > 0 && ['left', 'right', 'rise', 'drop', 'blur'].includes(name);
     const node = compileElement({ t: 'group', at: start, show, el: scene.el ?? [], ...(length > 0 && { in: `${name} 0 ${length}` }) }, where, ctx);
     // Where the contents slide or sharpen, the background fades in place: moved or blurred too, it would leave a strip of the old scene.
@@ -403,7 +409,7 @@ function compileScenes({ list }, shared, [W, H], ctx) {
     if (!slides) { node.children.unshift(back); node.weight++; }
     return [...(slides ? [back] : []), Object.assign(node, { middle: [W / 2, H / 2], length: scene.dur, back })];
   });
-  ctx.dur = whole;
+  ctx.dur = whole; ctx.waits = 0;
   return nodes;
 }
 
@@ -1067,7 +1073,7 @@ function audit(scene) {
     }
   };
   collect(scene.nodes);
-  for (const [where, s] of shown) if (!s.seen && (s.parent === undefined || shown.get(s.parent).seen)) out.push(`${s.id ? `"${s.id}"` : where} never appears; ${s.late ? `its "in" counts from its "at", so it would only come at ${s.late}s` : 'check its position, opacity and times'}`);
+  for (const [where, s] of shown) if (!s.seen && (s.parent === undefined || shown.get(s.parent).seen)) out.push(`${s.id ? `"${s.id}"` : where} never appears; ${s.late ? `its "in" counts from ${s.late.from}, so it would only come at ${s.late.time}s` : 'check its position, opacity and times'}`);
   // Words scattered by one repeat are one problem, however many pairs of them collide.
   const clouds = new Map();
   for (const o of overlaps.values()) {

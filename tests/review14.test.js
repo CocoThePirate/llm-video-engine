@@ -55,6 +55,16 @@ test('who is to blame for a cut-off text: copies count once, and a camera that t
   assert.match(notes(bus, { cam: { follow: 'bus' } }).join(), /runs \d+px past the frame edge; reduce size/);
 });
 
+test('notes about entrances count the delay of the group around an element', () => {
+  const beat = { ...C, loop: 2, in: 'fade 0 0.5', k: { 0: { s: 1 }, 1: { s: 1.2 }, 2: { s: 1 } } }, late = { ...C, id: 'late', in: 'fade 3 0.4' }, group = (at, el, more) => ({ t: 'group', at, x: 300, y: 300, el: [{ t: 'rect', w: 90, h: 9 }, el], ...more });
+  assert.deepEqual(notes(group(6, beat), { dur: 8 }), []); assert.match(notes(group(3, beat), { dur: 8 }).join(), /comes in again every 2s/);
+  assert.deepEqual(notes(group(2, late)), ['"late" never appears; its "in" counts from the "at" of the group around it, so it would only come at 5s']);
+  assert.match(notes(group(1, { ...late, at: 1 }, { el: [{ t: 'rect', w: 90, h: 9 }, group(1, { ...late, at: 1 })] })).join(), /from its "at", so it would only come at 6s/);
+  const second = (el, dur = 4) => compileScene({ scenes: [{ dur: 5, el: [] }, { dur, el: [el] }] }).warnings.join();
+  assert.equal(second(group(1, { ...late, in: 'fade 2 0.4' })), ''); assert.match(second(group(2, late)), /only come at 5s/); assert.match(second({ ...late, x: 99, y: 99, in: 'fade 9' }), /check its position, opacity and times/);
+  assert.match(second({ ...beat, x: 99, y: 99 }, 5), /comes in again/); assert.equal(second({ ...beat, x: 99, y: 99 }, 2), '');
+});
+
 test('a definition used in a short and a long scene is judged by the long one', () => {
   const defs = { beat: [{ ...C, loop: 2, in: 'fade 0 0.5', k: { 0: { s: 1 }, 1: { s: 1.2 }, 2: { s: 1 } } }] }, use = { t: 'use', ref: 'beat', x: 300, y: 300 };
   for (const durs of [[2, 8], [8, 2]]) assert.match(compileScene({ defs, scenes: durs.map((dur) => ({ dur, el: [use] })) }).warnings.join(), /comes in again every 2s/, durs.join());
