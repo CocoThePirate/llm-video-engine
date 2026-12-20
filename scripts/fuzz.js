@@ -6,6 +6,7 @@ import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 import { COMMON, compileScene, SceneError, TYPES } from '../src/scene.js';
+import { draw } from '../src/raster.js';
 import { hardToRead } from '../src/readable.js';
 import { fontsFor, outlineText } from '../src/fonts.js';
 import { lightGlows } from '../src/glow.js';
@@ -103,7 +104,7 @@ for (let id = only ?? 0; only === undefined ? Date.now() < end : id === only; id
     for (const t of [0, c.dur * 0.37, c.dur]) {
       const svg = c.svgAt(t, 0.1), bad = /NaN|undefined|Infinity|\[object|null/.exec(svg);
       if (bad) { fault(`"${bad[0]}" in the SVG`); break; }
-      if (svg.length < 400_000) for (const s of new Set([svg, lightGlows(svg, 0.8)])) new Resvg(s, { font: id % 3 ? { loadSystemFonts: false } : fontsFor(s) }).render(); // with letters only in every third case: loading fonts is slow
+      if (svg.length < 400_000) for (const s of new Set([svg, lightGlows(svg, 0.8)])) draw(s); // as in a video: without fonts, texts are empty, which hides some crashes and causes others
       if (id % 10 === 0 && svg.length < 200_000) await hardToRead(c);
       if (id % 5 === 0 && svg.length < 200_000) { const off = await difference(c.svgAt(t, 0.25)); if (off > 0.003) fault(`looks different without the shortcuts (${off > 0.02 ? 'much' : 'a little'})`); }
     }
