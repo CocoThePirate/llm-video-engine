@@ -125,3 +125,7 @@ The open ones are listed at the end of [NOTES.md](NOTES.md#open-issues). It has 
 - `examples/` finished scenes to copy from: bar charts (upright and lying), a pie chart, a history of flight in four scenes, a vertical quiz, a sorting algorithm, an erupting volcano, a line chart, a flow chart with arrows, a phone chat with bubbles that fit their text, a rain explainer, a planet tour, a weather report, a rocket launch and a vending machine (cut-off windows, things that land)
 - `.claude-plugin/` the plugin, `.claude/skills/` its skill
 - `benchmarks/` test scenes and timing history, `scripts/` benchmark, report, fuzzer (`npm run fuzz -- 60 1`: seconds, seed) and RIFE installer
+
+## License
+
+[MIT](LICENSE)

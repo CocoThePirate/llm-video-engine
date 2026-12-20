@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Local, zero-API-cost video engine: an LLM writes sparse vector keyframes, the machine fills in the rest.",
   "repository": "github:CocoThePirate/llm-video-engine",
+  "license": "MIT",
   "type": "module",
   "private": true,
   "engines": {

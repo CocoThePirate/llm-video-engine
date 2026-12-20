@@ -5,6 +5,7 @@
     "name": "CocoThePirate"
   },
   "repository": "https://github.com/CocoThePirate/llm-video-engine",
+  "license": "MIT",
   "keywords": [
     "video",
     "animation",
