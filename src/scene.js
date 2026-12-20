@@ -855,7 +855,7 @@ function shortBackdrops(scene) {
       if (!camera) continue;
       const boxOf = (n) => { const p = propsAt(n, localTime(n.spec, t)), cam = camera(p.depth), own = matrixOf(p); return { p, cam, rest: bounds(n, p, own), box: bounds(n, p, cam ? mul(cam.m, own) : own) }; };
       for (const n of shapes) {
-        if (found.has(n.where) || !showsAt(n, t)) continue;
+        if (!showsAt(n, t)) continue;
         const { p, cam, rest, box: b } = boxOf(n);
         if (!cam || p.o < 0.1 || !rest || !b || b[0] > W || b[2] < 0 || b[1] > H || b[3] < 0 || (typeof p.fill === 'string' && p.fill === world.paint(t))) continue;
         const [left, top, right, bottom] = [rest[0] <= 1, rest[1] <= 1, rest[2] >= W - 1, rest[3] >= H - 1];
@@ -864,12 +864,19 @@ function shortBackdrops(scene) {
         const gaps = [[left && b[0] > W * 0.01, [0, seen[1], b[0], seen[3]], 'wider'], [right && b[2] < W * 0.99, [b[2], seen[1], W, seen[3]], 'wider'], [top && b[1] > H * 0.01, [seen[0], 0, seen[2], b[1]], 'taller'], [bottom && b[3] < H * 0.99, [seen[0], b[3], seen[2], H], 'taller']].filter(([open]) => open);
         if (!gaps.length) continue;
         const others = world.nodes.map((o, at) => ({ o, front: at > world.nodes.indexOf(n) })).filter(({ o }) => o !== n && showsAt(o, t)).map((x) => ({ ...x, ...boxOf(x.o) })).filter((x) => x.box && x.p.o > 0.9 && (x.front || (left && right && top && bottom) || !inside(seen, x.box)));
-        const open = [...new Set(gaps.filter(([, gap]) => !others.some((x) => inside(gap, x.box))).map(([, , what]) => what))];
-        if (open.length) found.set(n.where, `${n.spec.id ? `"${n.spec.id}"` : n.where} ends inside the picture at ${(world.from + t).toFixed(1)}s, because the camera moves; make it ${open.join(' and ')}`);
+        const open = gaps.filter(([, gap]) => !others.some((x) => inside(gap, x.box)));
+        if (!open.length) continue;
+        const f = found.get(n.where) ?? { name: n.spec.id ? `"${n.spec.id}"` : n.where, at: world.from + t, ways: new Set(), w: 0 };
+        for (const [, [x0, , x1], way] of open) {
+          f.ways.add(way);
+          // The missing part on one side, in the element's own pixels, on both sides because it grows from its middle.
+          if (way === 'wider' && n.type === 'rect' && n.spec.left === undefined) f.w = Math.max(f.w, p.w * (1 + (2 * (x1 - x0)) / (b[2] - b[0])));
+        }
+        found.set(n.where, f);
       }
     }
   }
-  return [...found.values()].slice(0, 4);
+  return [...found.values()].slice(0, 4).map(({ name, at, ways, w }) => `${name} ends inside the picture at ${at.toFixed(1)}s, because the camera moves; make it ${[...ways].map((way) => (way === 'wider' && w ? `wider (w at least ${Math.ceil((w * 1.02) / 20) * 20})` : way)).join(' and ')}`);
 }
 
 function audit(scene) {

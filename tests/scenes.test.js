@@ -95,8 +95,12 @@ test('each scene can have its own camera, with depth and follow', async () => {
 test('ground that ends where the camera goes is reported', () => {
   const ground = (more) => ({ t: 'rect', id: 'ground', x: 320, base: 360, w: 660, h: 80, fill: '#2a2', ...more }), pan = { k: { 0: { x: 320 }, 2: { x: 600 } } };
   const notes = (el, cam, top) => compileScene({ size, dur: 2, cam, el: [el].flat(), ...top }).warnings;
-  assert.match(notes(ground(), pan).join(), /^"ground" ends inside the picture at 0\.\ds, because the camera moves; make it wider$/);
-  assert.match(notes(ground(), { s: 0.7 }).join(), /make it wider and taller$/);
+  assert.match(notes(ground(), pan).join(), /^"ground" ends inside the picture at 0\.\ds, because the camera moves; make it wider \(w at least \d+\)$/);
+  for (const [w, cam] of [[660, pan], [660, { k: { 0: { x: 320 }, 2: { x: 100, s: 1.5 } } }], [700, { k: { 0: { s: 1 }, 2: { x: 700, s: 0.6 } } }]]) {
+    const [note] = notes(ground({ w, h: 900, base: 900 }), cam), need = Number(/w at least (\d+)/.exec(note)[1]);
+    assert.deepEqual(notes(ground({ w: need, h: 900, base: 900 }), cam).filter((x) => /wider/.test(x)), [], `${need} is enough`); assert.match(notes(ground({ w: need * 0.9, h: 900, base: 900 }), cam).join(), /wider/, `${need} is not too much`);
+  }
+  assert.match(notes(ground(), { s: 0.7 }).join(), /make it wider \(w at least \d+\) and taller$/);
   assert.match(notes({ t: 'path', id: 'hills', d: 'M0 300Q320 200 640 300V360H0Z', fill: '#2a2' }, pan).join(), /^"hills" ends inside the picture/);
   assert.match(make([{ dur: 1 }, { dur: 2, cam: pan, el: [ground()] }]).warnings.join(), /^"ground" ends inside the picture at 1\.\ds/);
   for (const [el, cam] of [[ground({ w: 1400 }), pan], [ground(), undefined], [ground(), { k: { 0: { s: 1 }, 2: { s: 3 } } }], [ground({ depth: 0 }), pan], // wide enough, no camera, zooming in, pinned
