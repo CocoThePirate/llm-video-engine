@@ -47,7 +47,7 @@ test('RIFE failure falls back to vector mode and says so', async () => {
   try {
     const r = await createVideo(scene, { output: join(dir, 'f.mp4'), mode: 'hybrid' });
     assert.equal(r.mode, 'vector');
-    assert.match(r.notes[0], /RIFE/);
+    assert.match(r.notes.join(), /RIFE/);
   } finally { delete process.env.RIFE_PATH; }
 });
 

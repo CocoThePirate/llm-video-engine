@@ -20,7 +20,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 | rect | `w h`, `cr` corner radius |
 | line | `pts` [[x,y],...], `closed` |
 | path | `d`: SVG path data or a shorthand: `circle 80`, `ellipse 90 50`, `rect 200 100`, `ngon 6 80`, `star 5 100 45`, `heart 90`. Keying `d` morphs between any two shapes |
-| text | `text` (`\n` for lines), `size`, `weight`, `font` sans/serif/mono/display, `anchor` l/c/r, `ls`, `italic` |
+| text | `text` (`\n` for lines), `size`, `weight`, `font` sans/serif/mono/display, `anchor` l/c/r, `ls`, `italic`, `wrap` max width in px, `split` char/word with `stagger` seconds |
 | group | `el` children, positioned relative to the group |
 | use | `ref` a name in `defs`; `"defs":{"tree":[elements]}` |
 
@@ -30,6 +30,8 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 **Keyframes:** `"k":{"time":{changed props,"e":"ease"}}`. List only what changes. `e` eases the move arriving at that key. Without `e`, motion starts and stops gently and flows through middle keys. A static value (`"x":200`) counts as a key at 0; otherwise a property holds its first key's value until then.
 **Eases:** `lin in out io in3 out3 expo back bounce elastic hold`.
 
-**Time helpers:** `at` delays an element's whole timeline, `loop` repeats it every n seconds, `show` [from,to] limits visibility, `osc` {"y":[amplitude,period,phase]} adds an endless sway.
+**Enter and exit:** `"in":"pop 0.5 0.4"`, `"out":"fade 3 0.4"` = name, start, duration (default 0.5). Names: `fade pop rise drop left right zoom spin blur draw type`. Hidden before `in` and after `out`. With `split`, each piece follows in turn. Prefer these to keying `o` and `s` by hand.
+
+**Time helpers:** `at` delays an element's whole timeline, `loop` repeats it every n seconds, `show` [from,to] limits visibility, `osc` {"rot":[amplitude,period,phase,from,to]} adds a sway (last three optional).
 
 **Camera:** `"cam":{"k":{"0":{"x":640},"5":{"x":1200,"s":1.3}}}`. `x y` is the point at screen centre, `s` zoom. Per element, `depth` 1 moves with the world, 0.3 is distant scenery, 0 is pinned to the screen (titles).

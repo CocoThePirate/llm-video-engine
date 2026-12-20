@@ -1,35 +1,28 @@
 // Scene compiler: validates the compact JSON spec and turns any time t into an SVG string.
 import { makeTrack, EASES } from './tween.js';
 import { parsePath, pathLength, toD } from './path.js';
+import { esc, fontAttrs, layoutPieces, textWidth, wrapText } from './fonts.js';
+import { applyPresets, parsePreset } from './presets.js';
 
-const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth'];
+const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out'];
 const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
   rect: ['w', 'h', 'cr'],
   path: ['d'],
   line: ['pts', 'closed'],
-  text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic'],
+  text: ['text', 'size', 'font', 'weight', 'anchor', 'ls', 'italic', 'wrap', 'split', 'stagger'],
   group: ['el'],
   use: ['ref'],
 };
 const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: ['d'], line: ['pts'], text: ['text'], group: ['el'], use: ['ref'] };
 const ALL_PROPS = new Set([...COMMON, ...Object.values(TYPES).flat()]);
-const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed']);
+const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'closed', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
-const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop']);
+const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger']);
 const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title'];
 export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120 };
 
-const FONTS = {
-  sans: "'Segoe UI', 'Helvetica Neue', Arial, 'DejaVu Sans', sans-serif",
-  serif: "Georgia, 'Times New Roman', 'DejaVu Serif', serif",
-  mono: "Consolas, Menlo, 'DejaVu Sans Mono', monospace",
-  // resvg registers ariblk.ttf under the family "Arial", so both names are needed.
-  display: "'Arial Black', Arial, Impact, 'DejaVu Sans', sans-serif",
-};
-
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const num = (n) => String(Math.round(n * 1000) / 1000);
 
 export class SceneError extends Error {
@@ -101,7 +94,17 @@ function compileElement(spec, where, ctx) {
     }
   }
   const node = { type, spec, tracks, osc: Object.entries(spec.osc || {}) };
-  for (const [p, o] of node.osc) if (!NUMERIC.has(p) || !Array.isArray(o) || !o.every(Number.isFinite) || !(o[1] > 0)) problems.push(`${name}.osc.${p} must be [amplitude, period, phase?] on a numeric property`);
+  if (spec.in !== undefined) node.enter = parsePreset(spec.in, `${name}.in`, problems);
+  if (spec.out !== undefined) node.exit = parsePreset(spec.out, `${name}.out`, problems);
+  if (spec.split !== undefined && !['char', 'word'].includes(spec.split)) problems.push(`${name}.split must be "char" or "word"`);
+  const unit = spec.split ?? (node.enter?.name === 'type' ? 'char' : undefined);
+  if (type === 'text' && unit && typeof spec.text === 'string' && !tracks.text) {
+    node.size0 = tracks.size ? tracks.size(0) : spec.size ?? DEFAULTS.size;
+    node.pieces = layoutPieces(spec.text, { ...DEFAULTS, ...spec, size: node.size0 }, unit);
+    // Typing spreads the characters over the preset's duration; other presets overlap.
+    node.stagger = spec.stagger ?? (node.enter?.name === 'type' ? node.enter.length / Math.max(1, node.pieces.length) : unit === 'char' ? 0.03 : 0.1);
+  }
+  for (const [p, o] of node.osc) if (!NUMERIC.has(p) || !Array.isArray(o) || !o.every(Number.isFinite) || !(o[1] > 0)) problems.push(`${name}.osc.${p} must be [amplitude, period, phase?, from?, to?] on a numeric property`);
   if (type === 'group') node.children = compileList(spec.el, `${name}.el`, ctx);
   if (type === 'use') {
     if (!Object.hasOwn(ctx.defs, spec.ref ?? '')) problems.push(`${name}: no def named "${spec.ref}"`);
@@ -147,13 +150,17 @@ export function compileScene(input) {
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack };
-  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, hasText: JSON.stringify(input).includes('"text"'), svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, warnings: findClippedText(scene), svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 function propsAt(node, t) {
   const p = { ...DEFAULTS, ...node.spec };
   for (const name in node.tracks) p[name] = node.tracks[name](t);
-  for (const [name, [amp, period, phase = 0]] of node.osc) p[name] = (p[name] ?? 0) + amp * Math.sin((2 * Math.PI * t) / period + phase * 2 * Math.PI);
+  for (const [name, [amp, period, phase = 0, from = -Infinity, to = Infinity]] of node.osc) {
+    // Fade in and out of the window over a quarter second, so a walk cycle settles instead of snapping.
+    const gate = Math.min(1, Math.max(0, (t - from) / 0.25), Math.max(0, (to - t) / 0.25));
+    if (gate > 0) p[name] = (p[name] ?? 0) + amp * gate * Math.sin((2 * Math.PI * t) / period + phase * 2 * Math.PI);
+  }
   return p;
 }
 
@@ -226,11 +233,10 @@ function shape(type, p, defs) {
   }
   if (type === 'text') {
     const anchor = { l: 'start', c: 'middle', r: 'end' }[p.anchor] ?? 'middle';
-    const lines = String(p.text).split('\n'), lh = p.size * 1.15;
+    const lines = wrapText(p.text, p), lh = p.size * 1.15;
     // The baseline offset centres capitals on (x, y), so text aligns with shapes at the same y.
     const y0 = p.size * 0.35 - ((lines.length - 1) * lh) / 2;
-    const font = Object.hasOwn(FONTS, p.font ?? 'sans') ? FONTS[p.font ?? 'sans'] : p.font;
-    const attrs = ` font-family="${esc(font)}" font-size="${num(p.size)}" font-weight="${esc(Math.round(p.weight / 100) * 100)}" text-anchor="${anchor}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}${p.italic ? ' font-style="italic"' : ''}${style(p, defs)}`;
+    const attrs = `${fontAttrs(p)} font-size="${num(p.size)}" text-anchor="${anchor}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}${style(p, defs)}`;
     return lines.map((line, i) => `<text xml:space="preserve" y="${num(y0 + i * lh)}"${attrs}>${esc(line)}</text>`).join('');
   }
   // path and line
@@ -247,15 +253,54 @@ function shape(type, p, defs) {
   return p.trim <= 0.0005 ? '' : `<path d="${d}"${style(p, defs, stroked)}${trim}/>`;
 }
 
+/** Text split into characters or words, each entering and leaving on its own beat. */
+function renderPieces(node, p, t, defs) {
+  const grow = p.size / node.size0, attrs = `${fontAttrs(p)} font-size="${num(p.size)}"${p.ls ? ` letter-spacing="${num(p.ls)}"` : ''}${style(p, defs)}`;
+  return node.pieces.map((piece, i) => {
+    const q = { x: 0, y: 0, s: 1, rot: 0, o: 1, blur: 0, trim: 1 };
+    if (!applyPresets(q, node.enter, node.exit, t, i * node.stagger) || q.o <= 0.001 || q.s < 1e-4) return '';
+    const x = piece.x * grow, y = piece.y * grow, cx = x + (piece.w * grow) / 2, cy = y - p.size * 0.35;
+    const still = !q.x && !q.y && q.s === 1 && !q.rot;
+    const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)})translate(${num(-cx)} ${num(-cy)})"`;
+    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs)}${attrs}>${esc(piece.text)}</text>`;
+  }).join('');
+}
+
+/** Text cut off by the frame is the mistake a language model cannot see, so report it. */
+function findClippedText(scene) {
+  const warnings = [];
+  for (const node of scene.nodes) {
+    if (node.type !== 'text') continue;
+    let seen = 0, cut = 0, worst = 0;
+    for (let i = 0; i < 24; i++) {
+      const t = (scene.dur * (i + 0.5)) / 24, { spec } = node, c = propsAt(scene.cam, t);
+      if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) continue;
+      const p = propsAt(node, t - (spec.at ?? 0));
+      if (p.o < 0.6 || p.rot || c.rot) continue;
+      const z = p.depth ? Math.max(0.01, 1 + (c.s - 1) * p.depth) : 1;
+      const x = scene.W / 2 + z * (p.x - scene.W / 2 - (c.x - scene.W / 2) * p.depth);
+      const w = Math.max(...wrapText(p.text, p).map((l) => textWidth(l, p))) * Math.abs(p.s * p.sx) * z;
+      const left = x - ({ l: 0, r: w }[p.anchor] ?? w / 2);
+      if (left + w < 0 || left > scene.W) continue; // fully off screen is deliberate
+      const over = Math.max(-left, left + w - scene.W);
+      seen++;
+      if (over > 2) { cut++; worst = Math.max(worst, over); }
+    }
+    if (cut && cut >= seen / 2) warnings.push(`text "${node.spec.id ?? String(node.spec.text).slice(0, 20)}" runs ${Math.round(worst)}px past the frame edge; reduce size or set wrap`);
+  }
+  return warnings;
+}
+
 function renderNode(node, t, defs, camera) {
   const { spec } = node;
   if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return '';
   let lt = t - (spec.at ?? 0);
   if (spec.loop) lt = ((lt % spec.loop) + spec.loop) % spec.loop;
   const p = propsAt(node, lt);
+  if (!node.pieces && !applyPresets(p, node.enter, node.exit, lt)) return '';
   const sx = p.s * p.sx, sy = p.s * p.sy;
   if (p.o <= 0.001 || Math.abs(sx) < 1e-4 || Math.abs(sy) < 1e-4) return '';
-  const inner = node.children ? node.children.map((c) => renderNode(c, lt, defs)).join('') : shape(node.type, p, defs);
+  const inner = node.children ? node.children.map((c) => renderNode(c, lt, defs)).join('') : node.pieces ? renderPieces(node, p, lt, defs) : shape(node.type, p, defs);
   if (!inner) return '';
   let tf = `translate(${num(p.x)} ${num(p.y)})`;
   if (p.rot) tf += `rotate(${num(p.rot)})`;

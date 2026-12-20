@@ -92,7 +92,7 @@ export async function previewSheet(spec, { times, output } = {}) {
     timeout: 60_000,
     feed: (write) => rasterize(spec, at, write, { scale, workers: Math.min(4, at.length) }),
   });
-  return { path: out, times: at, layout: 'left to right, then down' };
+  return { path: out, times: at, layout: 'left to right, then down', ...(scene.warnings.length && { notes: scene.warnings }) };
 }
 
 async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, model = 'rife-v4.6' }) {
@@ -123,7 +123,7 @@ async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, 
  * mode: "vector" (default, exact), "hybrid" (vector at half rate, then RIFE x2), "rife" (RIFE from sparse anchors).
  */
 export async function createVideo(spec, { output, mode = 'vector', crf = 18, preset = 'medium', anchorFps = 2, workers } = {}) {
-  const started = performance.now(), scene = compileScene(spec), notes = [];
+  const started = performance.now(), scene = compileScene(spec), notes = [...scene.warnings];
   if (!['vector', 'hybrid', 'rife'].includes(mode)) throw new Error(`unknown mode "${mode}"; use vector, hybrid or rife`);
   const out = resolve(output || join(ROOT, 'output', `video-${Date.now()}.mp4`));
   if (!out.toLowerCase().endsWith('.mp4')) throw new Error('output must end in .mp4');
