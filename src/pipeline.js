@@ -154,7 +154,7 @@ export function previewTimes({ dur, parts }) {
   const round = (t) => Number(t.toFixed(2));
   if (parts.length < 2) return Array.from({ length: 6 }, (_, i) => round((dur * (i + 0.5)) / 6));
   const shown = parts.length <= 12 ? parts : Array.from({ length: 12 }, (_, i) => parts[Math.round((i * (parts.length - 1)) / 11)]);
-  return shown.flatMap((p) => (parts.length <= 4 ? [0.4, 0.85] : [0.7]).map((share) => round(p.start + p.length + (p.dur - p.length) * share)));
+  return shown.flatMap((p) => (parts.length <= 4 ? [0.4, 0.85] : [0.7]).map((share) => round(p.start + Math.min(p.length + (p.dur - p.length) * share, p.dur * 0.95))));
 }
 
 /** Render a few moments into one small JPEG contact sheet (at most 720px wide). */
@@ -177,7 +177,7 @@ export async function previewSheet(spec, { times, output } = {}) {
 function framesAtCuts({ cuts }, times, total, inputs) {
   const ranges = new Map();
   for (const cut of cuts) {
-    const next = times.findIndex((t) => t >= cut - 1e-9);
+    const next = times.findIndex((t) => t >= cut);
     if (next < 1) continue;
     const frames = Array.from({ length: total }, (_, i) => i).filter((i) => i * inputs > (next - 1) * total && i * inputs < next * total);
     if (frames.length) ranges.set(next, frames);

@@ -43,8 +43,16 @@ export async function hardToRead(scene, budget = 4000) {
     }).slice(0, 200);
   };
   const times = new Map(), shown = new Map(), found = new Map(), done = new Set();
-  for (let i = 0; i < samples; i++) { const t = (dur * (i + 0.5)) / samples; shown.set(t, textsAt(t).map((x) => x.key)); for (const key of shown.get(t)) times.has(key) ? times.get(key).push(t) : times.set(key, [t]); }
-  for (const [key, list] of times) times.set(key, [0.5, 0.15, 0.85].map((q) => list[Math.floor(q * list.length)]));
+  // Coarse first, then finer: with many busy shapes this takes long, and later texts must not be the ones left out.
+  for (const step of [8, 4, 2, 1]) for (let i = 0, n = 0; i < samples; i += step) {
+    const t = (dur * (i + 0.5)) / samples;
+    if (shown.has(t) || (step < 8 && performance.now() - began > budget * 0.3)) continue;
+    shown.set(t, textsAt(t).map((x) => x.key));
+    for (const key of shown.get(t)) times.has(key) ? times.get(key).push(t) : times.set(key, [t]);
+    if (++n % 40 === 0) await new Promise((resolve) => setImmediate(resolve));
+  }
+  const first = new Map();
+  for (const [key, list] of times) { list.sort((a, b) => a - b); first.set(key, list[Math.min(1, list.length - 1)]); times.set(key, [0.5, 0.15, 0.85].map((q) => list[Math.floor(q * list.length)])); }
   // Every text gets one look before any gets a second. Each time, the moment with the most texts still waiting is taken.
   const plan = [], looks = new Map([...times.keys()].map((key) => [key, 0]));
   for (let round = 0; round < 3; round++) {
@@ -61,17 +69,21 @@ export async function hardToRead(scene, budget = 4000) {
     if (done.has(t) || performance.now() - began > budget) return;
     done.add(t);
     const texts = textsAt(t), svg = scene.svgAt(t, scale);
+    // Texts on their way in or out are not judged, but their faint letters must not pass for those of a text below.
+    const passing = scene.textsAt(t).filter((x) => x.alpha > 0.01 && x.alpha <= 0.95).slice(0, 200);
     // Each text alone in a colour of its own shows which pixels belong to it.
-    const marks = await draw(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${W} ${H}">${texts.map((x, i) => `<g transform="matrix(${x.full.map((v) => Number(v.toPrecision(10))).join(' ')})">${x.plain(`#${(i + 1).toString(16).padStart(2, '0')}0000`)}</g>`).join('')}</svg>`);
+    const marks = await draw(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${W} ${H}">${texts.map((x, i) => `<g transform="matrix(${x.full.map((v) => Number(v.toPrecision(10))).join(' ')})">${x.plain(`#${(i + 1).toString(16).padStart(2, '0')}0000`)}</g>`).join('')}${passing.map((x) => `<g transform="matrix(${x.full.map((v) => Number(v.toPrecision(10))).join(' ')})">${x.plain('#ff0000')}</g>`).join('')}</svg>`);
     const seen = await draw(svg), behind = await draw(withoutText(svg));
     // Where the picture is the same with bright text as without any, something lies over the text.
     let bright;
+    // Right beside the letters of another text, their soft edges would pass for this one.
+    const beside = [4, -4, 8, -8, 4 * w, -4 * w, 8 * w, -8 * w];
     const same = (a, b, i) => Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) <= 4;
     for (const [n, x] of texts.entries()) {
       const side = Math.max(5, (x.size * scale) / 2), cells = new Map(), hidden = [], r = x.size * scale * 0.4;
       const [x0, y0, x1, y1] = [Math.max(0, Math.floor(x.box[0] * scale - r)), Math.max(0, Math.floor(x.box[1] * scale - r)), Math.min(w, Math.ceil(x.box[2] * scale + r)), Math.min(h, Math.ceil(x.box[3] * scale + r))];
       for (let y = y0; y < y1; y++) for (let at = x0; at < x1; at++) {
-        const i = (y * w + at) * 4, own = marks[i + 3] === 255 && marks[i] === n + 1;
+        const i = (y * w + at) * 4, own = marks[i + 3] === 255 && marks[i] === n + 1 && !beside.some((d) => marks[i + d + 3] === 255 && marks[i + d] !== n + 1);
         const apart = Math.max(Math.abs(seen[i] - behind[i]), Math.abs(seen[i + 1] - behind[i + 1]), Math.abs(seen[i + 2] - behind[i + 2]));
         if (!own && apart < 60) continue;
         const id = `${Math.floor(at / side)} ${Math.floor(y / side)}`, cell = cells.get(id) ?? { ink: 0, clear: 0 };
@@ -91,23 +103,30 @@ export async function hardToRead(scene, budget = 4000) {
         // On something as pink as the bright text, only the text's own colour can tell.
         covered = hidden.filter((i) => same(bright, behind, i) && (behind[i] < 195 || behind[i + 1] > 60 || behind[i + 2] < 195 || (x.colour && [0, 1, 2].some((c) => Math.abs(behind[i + c] - x.colour[c] * 255) > 60)))).length;
       }
-      const f = found.get(x.key) ?? { x, checked: 0, bad: [], covered: 0, gone: 0 };
-      f.checked++;
-      if (covered / ink > 0.97) { f.gone++; f.goneAt ??= t; found.set(x.key, f); continue; }
-      if (covered / ink > 0.15) f.covered++;
-      if (covered / ink > 0.15 || lost / ink > 0.2) f.bad.push(t);
+      const f = found.get(x.key) ?? { x, at: new Map() };
+      f.at.set(t, covered / ink > 0.97 ? 'gone' : covered / ink > 0.15 ? 'covered' : lost / ink > 0.2 ? 'lost' : 'clear');
       found.set(x.key, f);
     }
   };
   for (const t of plan) await look(t);
-  // One look may have met something in passing, so a text that looked bad gets its other looks too.
-  const suspects = [...found].filter(([, f]) => f.checked < 3 && (f.bad.length || f.gone)).slice(0, 8);
-  for (const [key] of suspects) for (const t of times.get(key)) await look(t);
-  for (const f of found.values()) {
-    // Hidden completely after it could be read: the next page was laid over it.
-    if (f.gone < f.checked) f.checked -= f.gone; else { f.covered = f.gone; f.bad = [f.goneAt]; f.checked = 1; }
+  // The moments above suit many texts at once, so one text may have been met just when something lay over it.
+  // A text that looked bad is judged by moments of its own, spread over the time it is there.
+  const notes = new Set();
+  for (const [key, { x, at }] of found) {
+    if (notes.size === 4) break;
+    if ([...at.values()].every((v) => v === 'clear')) continue;
+    if ([...at.values()].includes('gone')) {
+      await look(first.get(key));
+      if (!at.has(first.get(key))) continue;
+      // Readable at first and hidden completely later: the next page was laid over it.
+      if (at.get(first.get(key)) !== 'gone') for (const [t, v] of at) if (v === 'gone') at.delete(t);
+    }
+    const left = (v) => v !== undefined && (v !== 'gone' || at.get(first.get(key)) === 'gone');
+    for (const t of times.get(key)) await look(t);
+    const own = times.get(key).filter((t) => left(at.get(t))), bad = own.filter((t) => at.get(t) !== 'clear').sort((a, b) => a - b);
+    if (!bad.length || bad.length <= own.length / 2) continue;
+    const over = bad.filter((t) => at.get(t) !== 'lost').length > (bad.length - 1) / 2;
+    notes.add(`text "${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}" ${over ? `is partly covered by something drawn after it at ${bad[0].toFixed(1)}s` : `is hard to read at ${bad[0].toFixed(1)}s, because its colour is close to what is behind it`}`);
   }
-  // Something that only passes over a text is fine.
-  const bad = [...found.values()].filter((f) => f.bad.length > f.checked / 2);
-  return [...new Set(bad.map(({ x, bad: [from, ...more], covered }) => `text "${(x.node.copy ? undefined : x.id) ?? x.text.slice(0, 24)}" ${covered > more.length / 2 ? `is partly covered by something drawn after it at ${Math.min(from, ...more).toFixed(1)}s` : `is hard to read at ${Math.min(from, ...more).toFixed(1)}s, because its colour is close to what is behind it`}`))].slice(0, 4);
+  return [...notes];
 }

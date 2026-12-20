@@ -45,6 +45,17 @@ test('a note names the real reason', async () => {
   assert.deepEqual(await notes({ weight: 400 }, card({ w: 560, h: 6 })), []); // struck through
 });
 
+test('a panel that comes and goes, and pages laid over each other, raise no notes', async () => {
+  const text = (words, y, more) => ({ t: 'text', text: words, x: 640, y, size: 60, weight: 700, ...more }), check = (dur, el) => hardToRead(compileScene({ dur, bg: '#123', el }));
+  for (const lines of [0, 1, 2, 4]) for (const [dur, from, to] of [[20, 12, 16], [10, 8, 9], [30, 20, 22]]) {
+    const panel = { t: 'group', x: 640, y: 360, in: `fade ${from} 0.3`, out: `fade ${to} 0.3`, el: [{ t: 'rect', w: 900, h: 600, fill: '#fff' }, ...Array.from({ length: lines }, (_, i) => ({ t: 'text', text: `Detail ${i}`, y: i * 60 - 60, size: 36, fill: '#123' }))] };
+    assert.deepEqual(await check(dur, [text('Monthly report', 90), panel]), [], `${lines} lines, ${from} to ${to} of ${dur}`);
+  }
+  for (const n of [2, 3, 5, 10, 16]) assert.deepEqual(await check(n * 3, Array.from({ length: n }, (_, i) => [{ t: 'rect', x: 640, y: 360, w: 1280, h: 720, fill: i % 2 ? '#5a1f3c' : '#1f3c5a', ...(i && { in: `fade ${i * 3} 0.3` }) }, text(`Page ${i}`, 200 + (i % 3) * 120, i ? { in: `fade ${i * 3 + 0.3} 0.3` } : {})]).flat()), [], `${n} pages`);
+  assert.deepEqual(await check(20, [text('Title card', 200), { t: 'rect', x: 640, y: 360, w: 1280, h: 720, fill: '#5a1f3c', in: 'fade 2 0.3' }, text('The rest', 500, { in: 'fade 2.3 0.3' })]), []);
+  assert.match((await check(20, [text('Title', 360), { t: 'rect', x: 500, y: 360, w: 200, h: 200, fill: '#fff', in: 'pop 1 0.3' }, text('More', 600, { in: 'fade 3' })])).join(), /"Title" is partly covered/);
+});
+
 test('the check ends in time on a scene that is slow to draw', async () => {
   const scene = compileScene({ dur: 30, bg: '#123', el: Array.from({ length: 12 }, (_, i) => ({ t: 'text', text: `Word ${i}`, x: 640, y: 40 + i * 55, size: 40, glow: '20 #0ff', in: `fade ${i}` })) }), start = performance.now();
   await hardToRead(scene, 1); assert.ok(performance.now() - start < 1500);

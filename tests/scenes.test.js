@@ -96,7 +96,7 @@ test('ground that ends where the camera goes is reported', () => {
   const ground = (more) => ({ t: 'rect', id: 'ground', x: 320, base: 360, w: 660, h: 80, fill: '#2a2', ...more }), pan = { k: { 0: { x: 320 }, 2: { x: 600 } } };
   const notes = (el, cam, top) => compileScene({ size, dur: 2, cam, el: [el].flat(), ...top }).warnings;
   assert.match(notes(ground(), pan).join(), /^"ground" ends inside the picture at 0\.\ds, because the camera moves; make it wider \(w at least \d+\)$/);
-  for (const [w, cam] of [[660, pan], [660, { k: { 0: { x: 320 }, 2: { x: 100, s: 1.5 } } }], [700, { k: { 0: { s: 1 }, 2: { x: 700, s: 0.6 } } }]]) {
+  for (const [w, cam] of [[660, pan], [660, { k: { 0: { x: 320 }, 2: { x: 100, s: 1.5 } } }], [700, { k: { 0: { s: 1 }, 2: { x: 700, s: 0.6 } } }], [640, { k: { 0: { x: 320 }, 2: { x: 4320, e: 'lin' } } }], [640, { k: { 0: { x: 320 }, 2: { x: 2000, e: 'in3' } } }]]) {
     const [note] = notes(ground({ w, h: 900, base: 900 }), cam), need = Number(/w at least (\d+)/.exec(note)[1]);
     assert.deepEqual(notes(ground({ w: need, h: 900, base: 900 }), cam).filter((x) => /wider/.test(x)), [], `${need} is enough`); assert.match(notes(ground({ w: need * 0.9, h: 900, base: 900 }), cam).join(), /wider/, `${need} is not too much`);
   }
@@ -114,6 +114,7 @@ test('a preview shows every scene, after its transition', () => {
     assert.equal(times.length, n <= 4 ? 2 * n : n);
     for (const p of s.parts) assert.ok(times.some((t) => t >= p.start + p.length && t < p.start + p.dur), `${n} scenes, the one at ${p.start}s`);
   }
+  assert.deepEqual(previewTimes(make([{ dur: 3 }, { dur: 0.5 }, { dur: 3 }])).slice(2, 4).map((t) => t < 3.5), [true, true]);
   const many = previewTimes(make(Array.from({ length: 40 }, () => ({ dur: 2 })))); assert.equal(many.length, 12); assert.ok(many[0] < 2 && many[11] > 78);
 });
 
@@ -126,6 +127,10 @@ test('scenery that goes on in another element is not reported', () => {
   assert.deepEqual(notes([grass, { ...grass, id: 'front', x: 640, w: 1400, h: 100 }], pan), []);
   assert.deepEqual(notes([wall('wall', 320, { w: 2000, h: 1200 }), wall('screen', 320)], { k: { 0: { s: 1 }, 2: { s: 0.6 } } }), []);
   assert.match(notes([wall('sky', 640, { w: 2000 }), grass], pan).join(), /^"grass" ends/); // the sky behind is no ground
+  const room = (id, x, floor) => [wall(id, x, { y: 140, h: 280 }), { t: 'rect', id: `${id} floor`, x, base: 360, w: 640, h: floor, fill: '#642' }];
+  assert.deepEqual(notes([wall('one', 320), ...room('two', 960, 80)], pan), []); assert.deepEqual(notes([...room('one', 320, 80), ...room('two', 960, 100)], pan), []);
+  // Nothing of this hides where the grass ends.
+  for (const front of [wall('tint', 320, { fill: '#00000022', depth: 0 }), wall('frame', 320, { fill: 'none', stroke: '#fff', sw: 8, depth: 0 }), wall('vignette', 320, { fill: 'rad #0000 #000', depth: 0 }), { t: 'group', x: 0, y: 300, el: [{ t: 'rect', w: 20, h: 120 }, { t: 'rect', x: 1200, w: 20, h: 120 }] }, { t: 'line', pts: [[0, 0], [1300, 360]], stroke: '#fff', sw: 4 }]) assert.match(notes([grass, front], pan).join(), /^"grass" ends/, front.id ?? front.t);
 });
 
 test('brief elements in a long video are not said to be missing', () => {
@@ -133,6 +138,7 @@ test('brief elements in a long video are not said to be missing', () => {
   assert.deepEqual(compileScene({ size, dur: 290, el: captions }).warnings, []);
   const birds = Array.from({ length: 30 }, (_, i) => dot({ k: { [i * 9.37]: { x: -50 }, [i * 9.37 + 0.6]: { x: 700, e: 'lin' } } }));
   assert.deepEqual(compileScene({ size, dur: 290, el: birds }).warnings, []);
+  assert.deepEqual(compileScene({ size, dur: 290, el: Array.from({ length: 30 }, (_, i) => dot({ at: i * 9.37, x: -50, k: { 0.6: { x: 700, e: 'lin' } } })) }).warnings, []);
 });
 
 test('late keys in a background are told on the clock of their scene', () => {
