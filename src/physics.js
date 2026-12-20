@@ -6,7 +6,7 @@ export function parseFall(fall, where, problems) {
   const { floor, g = 2400, bounce = 0.7, squash = 0.3, ...rest } = fall;
   const extra = Object.keys(rest);
   if (extra.length) problems.push(`${where}.fall: unknown property "${extra[0]}"; use floor, g, bounce, squash`);
-  if (!Number.isFinite(floor) || !(g > 0) || !(bounce >= 0 && bounce < 1) || !(squash >= 0 && squash < 0.9)) { problems.push(`${where}.fall needs floor (y), g > 0, bounce 0 to <1, squash 0 to <0.9`); return null; }
+  if (!(Math.abs(floor) <= 100_000) || !(g > 0) || !(bounce >= 0 && bounce < 1) || !(squash >= 0 && squash < 0.9)) { problems.push(`${where}.fall needs floor (y), g > 0, bounce 0 to <1, squash 0 to <0.9`); return null; }
   return { floor, g, bounce, squash };
 }
 

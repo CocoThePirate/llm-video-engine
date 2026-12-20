@@ -6,8 +6,8 @@ import { applyPresets, parsePreset } from './presets.js';
 import { parseFall, planFall } from './physics.js';
 import { checkAudio } from './audio.js';
 
-const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'rep', 'along', 'p', 'turn', 'spin'];
-const TYPES = {
+export const COMMON = ['id', 't', 'k', 'x', 'y', 's', 'sx', 'sy', 'rot', 'skew', 'px', 'py', 'o', 'fill', 'stroke', 'sw', 'dash', 'trim', 'blur', 'shadow', 'glow', 'osc', 'at', 'loop', 'show', 'depth', 'in', 'out', 'fall', 'rep', 'along', 'p', 'turn', 'spin'];
+export const TYPES = {
   circle: ['r'],
   ellipse: ['w', 'h'],
   rect: ['w', 'h', 'cr', 'base'],
@@ -23,6 +23,15 @@ const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0
 const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base']);
 const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120, shapes: 5000 };
+
+// Far beyond anything useful, and well inside what the renderer survives: it crashes on huge shapes.
+const MOST = { s: 1000, sx: 1000, sy: 1000, blur: 500, skew: 85, n: 1e15 }, FAR = 100_000, MOST_BLUR = 500;
+const badNumber = (p, v) => {
+  if (!Number.isFinite(v)) return 'must be a number';
+  const most = MOST[p] ?? FAR;
+  return Math.abs(v) > most ? `must be between ${-most} and ${most}` : undefined;
+};
+const tooFar = (subs) => subs.some((s) => [s.start, ...s.segs].some((q) => q.some((v) => Math.abs(v) > FAR)));
 
 const num = (n) => String(Math.round(n * 1000) / 1000);
 
@@ -61,12 +70,12 @@ function badValue(p, v) {
     if (!rest.length && kind !== 'lin' && kind !== 'rad' && isColor(kind)) return undefined;
     return 'must be a colour such as "#f80", "lin 90 #f80 #08f" or "rad #fff #08f"';
   }
-  if (p === 'pts') return Array.isArray(v) && v.length >= 2 && v.every((q) => numbers(q, 2)) ? undefined : 'must be at least two [x,y] points';
+  if (p === 'pts') return Array.isArray(v) && v.length >= 2 && v.every((q) => numbers(q, 2) && q.every((c) => Math.abs(c) <= FAR)) ? undefined : `must be at least two [x,y] points, each within ${FAR} of 0`;
   if (p === 'show') return numbers(v, 1) ? undefined : 'must be [from, to] in seconds';
   if (p === 'dash') return numbers(v, 1) || (typeof v === 'string' && numbers(v.trim().split(/[\s,]+/).map(Number), 1)) ? undefined : 'must be lengths such as "12 8"';
   if (p === 'glow' || p === 'shadow') {
     const parts = typeof v === 'string' || typeof v === 'number' ? paintParts(v) : [], n = p === 'glow' ? 1 : 3;
-    return parts.length >= n && parts.length <= n + 1 && parts.slice(0, n).every((q) => Number.isFinite(Number(q))) && (parts.length === n || isColor(parts[n])) ? undefined : `must look like ${p === 'glow' ? '"30 #ffd98a"' : '"4 6 10 #0008"'}`;
+    return parts.length >= n && parts.length <= n + 1 && parts.slice(0, n).every((q) => Math.abs(Number(q)) <= MOST_BLUR) && (parts.length === n || isColor(parts[n])) ? undefined : `must look like ${p === 'glow' ? '"30 #ffd98a"' : '"4 6 10 #0008"'}`;
   }
   if (p === 'text') return ['string', 'number'].includes(typeof v) ? undefined : 'must be a string';
   if (p === 'font') return Object.hasOwn(FONTS, v) ? undefined : `must be ${Object.keys(FONTS).join(', ')}`;
@@ -77,7 +86,7 @@ function badValue(p, v) {
 
 function checkOsc(osc, where, problems) {
   const list = Object.entries(osc ?? {});
-  for (const [p, o] of list) if (!NUMERIC.has(p) || !numbers(o, 2) || !(o[1] > 0)) problems.push(`${where}.osc.${p} must be [amplitude, period, phase?, from?, to?] on a numeric property`);
+  for (const [p, o] of list) if (!NUMERIC.has(p) || !numbers(o, 2) || !(o[1] > 0) || badNumber(p, o[0])) problems.push(`${where}.osc.${p} must be [amplitude, period, phase?, from?, to?] on a numeric property`);
   return list;
 }
 
@@ -96,7 +105,7 @@ function buildTracks(base, k, where, problems, allowed) {
     for (const [p, v] of Object.entries(changes)) {
       if (!allowed.has(p)) { problems.push(`${where}.k["${raw}"]: unknown property "${p}"${nearest(p, allowed)}`); continue; }
       if (NOT_KEYABLE.has(p)) { problems.push(`${where}.k["${raw}"]: "${p}" cannot be animated`); continue; }
-      if (NUMERIC.has(p) && !Number.isFinite(v)) { problems.push(`${where}.k["${raw}"].${p} must be a number`); continue; }
+      if (NUMERIC.has(p) && badNumber(p, v)) { problems.push(`${where}.k["${raw}"].${p} ${badNumber(p, v)}`); continue; }
       const why = badValue(p, v);
       if (why) { problems.push(`${where}.k["${raw}"].${p} ${why}`); continue; }
       (lists[p] ||= []).push({ t, v, e: Object.hasOwn(EASES, e ?? '') ? e : undefined });
@@ -115,13 +124,13 @@ function buildTracks(base, k, where, problems, allowed) {
 function compileElement(spec, where, ctx) {
   const { problems } = ctx;
   if (!spec || typeof spec !== 'object') { problems.push(`${where} must be an object`); return null; }
-  const type = spec.t;
+  const type = spec.t, before = problems.length;
   if (!Object.hasOwn(TYPES, type ?? '')) { problems.push(`${where}: unknown type t:"${type}"; use ${Object.keys(TYPES).join(', ')}`); return null; }
   const name = spec.id ? `${where}(${spec.id})` : where;
   const allowed = new Set([...COMMON, ...TYPES[type]]);
   for (const [p, v] of Object.entries(spec)) {
     if (!allowed.has(p)) problems.push(`${name}: unknown property "${p}" for ${type}${nearest(p, allowed)}`);
-    else if (NUMERIC.has(p) && !Number.isFinite(v)) problems.push(`${name}.${p} must be a number`);
+    else if (NUMERIC.has(p) && badNumber(p, v)) problems.push(`${name}.${p} ${badNumber(p, v)}`);
     else if (badValue(p, v)) problems.push(`${name}.${p} ${badValue(p, v)}`);
   }
   for (const p of REQUIRED[type]) if (spec[p] === undefined && !Object.values(spec.k || {}).some((c) => c?.[p] !== undefined)) problems.push(`${name}: ${type} needs "${p}"`);
@@ -129,19 +138,19 @@ function compileElement(spec, where, ctx) {
   if (type === 'path') {
     for (const d of [spec.d, ...Object.values(spec.k || {}).map((c) => c?.d)]) {
       if (d === undefined) continue;
-      try { parsePath(String(d)); } catch (err) { problems.push(`${name}.d: ${err.message}`); }
+      try { if (tooFar(parsePath(String(d)))) problems.push(`${name}.d: numbers must be within ${FAR} of 0`); } catch (err) { problems.push(`${name}.d: ${err.message}`); }
     }
   }
-  if (spec.along !== undefined) try { pointAt(String(spec.along), 0); } catch (err) { problems.push(`${name}.along: ${err.message}`); }
+  if (spec.along !== undefined) try { pointAt(String(spec.along), 0); if (tooFar(parsePath(String(spec.along)))) problems.push(`${name}.along: numbers must be within ${FAR} of 0`); } catch (err) { problems.push(`${name}.along: ${err.message}`); }
   const node = { type, spec, tracks, osc: checkOsc(spec.osc, name, problems), where, weight: 1 };
   if (spec.in !== undefined) node.enter = parsePreset(spec.in, `${name}.in`, problems);
   if (spec.out !== undefined) node.exit = parsePreset(spec.out, `${name}.out`, problems);
   if (spec.fall !== undefined) {
     const fall = parseFall(spec.fall, name, problems);
     // Shapes land on their underside; groups and paths land on their own origin.
-    node.half = type === 'circle' ? spec.r : type === 'rect' || type === 'ellipse' ? spec.h / 2 : 0;
     if (tracks.y) problems.push(`${name}: use either fall or keyed y, not both`);
-    if (fall) node.fall = planFall(fall, (spec.y ?? 0) + node.half);
+    // Planning reads the element's values, so it has to wait until they are known to be valid.
+    if (fall && problems.length === before) { const p = propsAt(node, 0); node.fall = planFall(fall, p.y + halfHeight(type, p)); }
   }
   if (spec.split !== undefined && !['char', 'word'].includes(spec.split)) problems.push(`${name}.split must be "char" or "word"`);
   const unit = spec.split ?? (node.enter?.name === 'type' ? 'char' : undefined);
@@ -198,7 +207,7 @@ function repeat(nodes, rep, where, ctx) {
   const { n, x = 0, y = 0, cols, rot = 0, s = 1, at = 0, jit = [] } = rep || {};
   const bad = Object.keys(rep || {}).find((k) => !REP.includes(k));
   if (bad) ctx.problems.push(`${where}: unknown property "${bad}"; use ${REP.join(', ')}, vals`);
-  if (!Number.isInteger(n) || n < 1 || n > 500 || ![x, y, rot, s, at].every(Number.isFinite) || (cols !== undefined && !(cols >= 1)) || !Array.isArray(jit) || !jit.every(Number.isFinite)) {
+  if (!Number.isInteger(n) || n < 1 || n > 500 || [x, y, rot, at].some((v) => badNumber('x', v)) || badNumber('s', s) || (cols !== undefined && !(cols >= 1)) || !Array.isArray(jit) || jit.some((v) => badNumber('x', v))) {
     ctx.problems.push(`${where} needs n (1 to 500) and numbers, e.g. {"n":5,"x":120,"at":0.1}`);
     return [];
   }
@@ -208,7 +217,7 @@ function repeat(nodes, rep, where, ctx) {
     const node = nodes[i % nodes.length];
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
     return {
-      type: 'group', tracks: {}, osc: [], children: [node], where: node.where, weight: node.weight,
+      type: 'group', rep: true, tracks: {}, osc: [], children: [node], where: node.where, weight: node.weight,
       spec: { id: i ? undefined : node.spec.id, depth: node.spec.depth, at: at * i + (jit[2] || 0) * (rand(i, 3) + 1) / 2, rot: rot * i, s: s ** i, x: col * x + (jit[0] || 0) * rand(i, 1), y: row * y + (jit[1] || 0) * rand(i, 2) },
     };
   });
@@ -245,7 +254,7 @@ export function compileScene(input) {
   const camBase = { x: W / 2, y: H / 2, s: 1, rot: 0, f: 1 };
   const { k: camKeys, osc: camOsc, follow, ...camSpec } = input.cam || {};
   for (const p of Object.keys(camSpec)) if (!(p in camBase)) problems.push(`cam: unknown property "${p}"; use x, y, s, rot, follow, f, k, osc`);
-    else if (!Number.isFinite(camSpec[p])) problems.push(`cam.${p} must be a number`);
+    else if (badNumber(p, camSpec[p])) problems.push(`cam.${p} ${badNumber(p, camSpec[p])}`);
   const target = follow === undefined ? undefined : findPath(nodes, follow);
   if (follow !== undefined && !target) problems.push(`cam.follow: no element with id "${follow}"`);
   const cam = { spec: { ...camBase, ...camSpec }, tracks: buildTracks({ ...camBase, f: undefined, ...camSpec }, camKeys, 'cam', problems, new Set(Object.keys(camBase))), osc: checkOsc(camOsc, 'cam', problems) };
@@ -274,21 +283,29 @@ function findPath(nodes, id) {
   return undefined;
 }
 
-function localTime({ at = 0, loop }, t) {
+/**
+ * An element's own clock. A loop waits for its `at`, except for the part of the delay that came from
+ * rep (`lead`): staggered copies are already mid-loop at time 0, which is what makes rain steady.
+ */
+function localTime({ at = 0, loop }, t, lead = 0) {
   const lt = t - at;
-  return loop > 0 ? ((lt % loop) + loop) % loop : lt;
+  return loop > 0 && lt + lead >= 0 ? ((lt % loop) + loop) % loop : lt;
 }
+const leadFor = (node, lead) => (node.rep ? lead + node.spec.at : node.spec.loop > 0 ? 0 : lead);
 
 /** Camera properties at t; with `follow`, x and y move towards the target by the fraction f. */
 function cameraAt(scene, t) {
   const c = propsAt(scene.cam, t);
   if (scene.target) {
-    let m = [1, 0, 0, 1, 0, 0], lt = t;
-    for (const n of scene.target) { lt = localTime(n.spec, lt); const p = propsAt(n, lt); m = mul(m, place(p.x, p.y, p.rot, p.skew, p.s * p.sx, p.s * p.sy, p.px, p.py)); }
+    let m = [1, 0, 0, 1, 0, 0], lt = t, lead = 0;
+    for (const n of scene.target) { lt = localTime(n.spec, lt, lead); lead = leadFor(n, lead); const p = propsAt(n, lt); m = mul(m, place(p.x, p.y, p.rot, p.skew, p.s * p.sx, p.s * p.sy, p.px, p.py)); }
     c.x += (m[4] - c.x) * c.f; c.y += (m[5] - c.y) * c.f;
   }
   return c;
 }
+
+/** Distance from an element's origin down to its underside, at its current size and scale. */
+const halfHeight = (type, p) => (type === 'circle' ? p.r ?? 0 : type === 'rect' || type === 'ellipse' ? (p.h ?? 0) / 2 : 0) * Math.abs(p.s * p.sy);
 
 function propsAt(node, t) {
   const p = { ...DEFAULTS, ...node.spec };
@@ -310,7 +327,7 @@ function propsAt(node, t) {
   if (node.fall) {
     const f = node.fall(t);
     p.sx *= f.sx; p.sy *= f.sy;
-    p.y = f.bottom - node.half * f.sy;
+    p.y = f.bottom - halfHeight(node.type, p);
   }
   return p;
 }
@@ -387,11 +404,28 @@ function mapBox(b, m) {
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 // resvg panics, taking the whole process down, when a filtered element is several canvas widths
-// off screen (just outside is fine). Dropping everything that shows less than about a pixel
-// avoids that and saves time.
+// off screen (just outside is fine). Dropping everything with less than about a pixel inside the
+// frame avoids that and saves time. Something thin but wholly inside is kept: previews are small.
+const TOO_BIG = 1e7; // pixels; scales multiply through groups, so the limits on single values are not enough
 function onScreen(box, m, canvas) {
   const b = mapBox(box, m);
-  return Math.min(b[2], canvas[0]) - Math.max(b[0], 0) > 1.01 && Math.min(b[3], canvas[1]) - Math.max(b[1], 0) > 1.01;
+  if (!(b[2] - b[0] < TOO_BIG && b[3] - b[1] < TOO_BIG)) return false;
+  const shows = (lo, hi, size) => Math.min(hi, size) - Math.max(lo, 0) > 1.01 || (lo >= 0 && hi <= size);
+  return shows(b[0], b[2], canvas[0]) && shows(b[1], b[3], canvas[1]);
+}
+
+/**
+ * Cut an oversized filter region down to the part that can affect the picture. The renderer allocates
+ * the whole region, so a blurred shape under a strong zoom could otherwise ask for hundreds of gigabytes.
+ * Half a frame of margin is kept at most: only blurs wider than that could show a difference.
+ */
+function filterBox(box, m, canvas, reach) {
+  const b = mapBox(box, m), det = m[0] * m[3] - m[1] * m[2];
+  if ((b[2] - b[0] <= canvas[0] * 2 && b[3] - b[1] <= canvas[1] * 2) || Math.abs(det) < 1e-9) return box;
+  const back = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
+  const margin = Math.min(reach * Math.max(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3])) + 2, Math.max(...canvas) / 2);
+  const v = mapBox(grow([0, 0, canvas[0], canvas[1]], margin), back);
+  return [Math.max(box[0], v[0]), Math.max(box[1], v[1]), Math.min(box[2], v[2]), Math.min(box[3], v[3])];
 }
 
 function outline(type, p) {
@@ -410,9 +444,14 @@ function outline(type, p) {
 }
 
 const lengths = new Map();
+function lengthOf(subs, key) {
+  let len = lengths.get(key);
+  if (len === undefined) { len = pathLength(subs); if (lengths.size > 1000) lengths.clear(); lengths.set(key, len); }
+  return len;
+}
+
 function trimDash(subs, key, trim, dash) {
-  let len = key && lengths.get(key);
-  if (!len) { len = pathLength(subs); if (key) { if (lengths.size > 1000) lengths.clear(); lengths.set(key, len); } }
+  const len = lengthOf(subs, key);
   const on = Math.min(1, Math.max(0, trim)) * len;
   // A dashed line keeps its dashes while it draws: repeat the pattern up to the drawn length, then stop.
   const pattern = String(dash ?? '').trim().split(/[\s,]+/).map(Number), cycle = pattern.reduce((a, b) => a + b, 0);
@@ -456,8 +495,21 @@ function shape(type, p, defs) {
     subs = typeof p.d === 'string' ? parsePath(p.d) : p.d.subs;
     d = toD(subs);
   }
-  const trim = p.trim < 1 ? trimDash(subs, d, p.trim, p.dash) : '';
-  return p.trim <= 0.0005 ? '' : `<path d="${d}"${style(p, defs, stroked, outline(type, p))}${trim}/>`;
+  if (p.trim <= 0.0005) return '';
+  const box = outline(type, p);
+  if (!(p.trim < 1)) return `<path d="${d}"${style(p, defs, stroked, box)}/>`;
+  if (subs.length === 1) return `<path d="${d}"${style(p, defs, stroked, box)}${trimDash(subs, d, p.trim, p.dash)}/>`;
+  // Dashes restart on every subpath, so draw each one separately, in turn, with its share of the length.
+  const parts = subs.map((s) => ({ d: toD([s]), s: [s] })), sizes = parts.map((q) => lengthOf(q.s, q.d));
+  let left = Math.max(0, p.trim) * sizes.reduce((a, b) => a + b, 0), out = p.fill === undefined ? '' : `<path d="${d}" fill="${paint(p.fill, defs)}"/>`;
+  const line = { ...p, fill: 'none', stroke: p.stroke ?? (stroked ? '#fff' : undefined) };
+  if (line.stroke === undefined) return out || `<path d="${d}"${style(p, defs, stroked, box)}/>`;
+  for (const [i, q] of parts.entries()) {
+    if (left <= 0.01) break;
+    out += `<path d="${q.d}"${style(line, defs, true, box)}${trimDash(q.s, q.d, sizes[i] ? left / sizes[i] : 1, p.dash)}/>`;
+    left -= sizes[i];
+  }
+  return out;
 }
 
 /** Text split into characters or words, each entering and leaving on its own beat. */
@@ -469,9 +521,10 @@ function renderPieces(node, p, t, defs, m, canvas) {
     const x = piece.x * grow1, y = piece.y * grow1, cx = x + (piece.w * grow1) / 2, cy = y - p.size * 0.35;
     const still = !q.x && !q.y && q.s === 1 && q.sy === 1 && !q.rot;
     const box = grow([x, y - p.size, x + piece.w * grow1, y + p.size * 0.4], p.size * 0.3 + effectReach(q));
-    if (!onScreen(box, mul(m, place(cx + q.x, cy + q.y, q.rot, 0, q.s, q.s, cx, cy)), canvas)) return '';
+    const full = mul(m, place(cx + q.x, cy + q.y, q.rot, 0, q.s, q.s * q.sy, cx, cy));
+    if (!onScreen(box, full, canvas)) return '';
     const tf = still ? '' : ` transform="translate(${num(cx + q.x)} ${num(cy + q.y)})${q.rot ? `rotate(${num(q.rot)})` : ''}scale(${num(q.s)} ${num(q.s * q.sy)})translate(${num(-cx)} ${num(-cy)})"`;
-    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, box)}${attrs}>${esc(piece.text)}</text>`;
+    return `<text xml:space="preserve" x="${num(x)}" y="${num(y)}"${tf}${q.o < 0.999 ? ` opacity="${num(q.o)}"` : ''}${effects(q, defs, filterBox(box, full, canvas, effectReach(q)))}${attrs}>${esc(piece.text)}</text>`;
   }).join('');
 }
 
@@ -516,10 +569,10 @@ function audit(scene) {
 }
 
 /** Returns { svg, box } with the box in the parent's coordinates, or null when nothing shows. */
-function renderNode(node, t, defs, parent, canvas, camera, ink = {}) {
+function renderNode(node, t, defs, parent, canvas, camera, ink = {}, lead = 0) {
   const { spec } = node;
   if (spec.show && (t < spec.show[0] || t >= (spec.show[1] ?? Infinity))) return null;
-  const lt = localTime(spec, t);
+  const lt = localTime(spec, t, lead);
   const p = propsAt(node, lt);
   if (!node.pieces && !applyPresets(p, node.enter, node.exit, lt)) return null;
   const sx = p.s * p.sx, sy = p.s * p.sy;
@@ -529,14 +582,16 @@ function renderNode(node, t, defs, parent, canvas, camera, ink = {}) {
   let inner, box;
   if (node.children) {
     inner = '';
-    const alpha = canvas.alpha, passed = { fill: p.fill ?? ink.fill, stroke: p.stroke ?? ink.stroke };
+    const alpha = canvas.alpha, inside = leadFor(node, lead), passed = { fill: p.fill ?? ink.fill, stroke: p.stroke ?? ink.stroke };
     if (canvas.texts) canvas.alpha *= p.o;
-    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, undefined, passed); if (r) { inner += r.svg; box = union(box, r.box); } }
+    for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, undefined, passed, inside); if (r) { inner += r.svg; box = union(box, r.box); } }
     canvas.alpha = alpha;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
-    if (p.fill === undefined && p.stroke === undefined && node.type !== 'line') p.fill = ink.fill;
-    p.stroke ??= ink.stroke;
+    if (p.fill === undefined && p.stroke === undefined) {
+      if (node.type !== 'line') p.fill = ink.fill;
+      p.stroke = ink.stroke;
+    }
     box = outline(node.type, p);
     if (node.type === 'text' && canvas.texts) {
       const q = { ...DEFAULTS };
@@ -557,7 +612,7 @@ function renderNode(node, t, defs, parent, canvas, camera, ink = {}) {
   if (p.skew) tf += `skewX(${num(p.skew)})`;
   if (sx !== 1 || sy !== 1) tf += `scale(${num(sx)} ${num(sy)})`;
   if (p.px || p.py) tf += `translate(${num(-p.px)} ${num(-p.py)})`;
-  return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, box)}>${inner}</g>`, box: mapBox(box, local) };
+  return { svg: `<g transform="${cam?.tf ?? ''}${tf}"${p.o < 0.999 ? ` opacity="${num(p.o)}"` : ''}${effects(p, defs, filterBox(box, full, canvas, effectReach(p)))}>${inner}</g>`, box: mapBox(box, local) };
 }
 
 function renderSvg(scene, t, scale = 1, canvas = [scene.W * scale, scene.H * scale]) {

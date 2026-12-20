@@ -65,7 +65,7 @@ export function synthesize({ music, vol = 1, sfx = {} }, dur) {
     if (name === 'whoosh') add(t0, 0.5, 0.5, 0, (t) => { const u = t / 0.5; low += (rnd() - low) * (0.03 + 0.25 * Math.sin(Math.PI * u)); return Math.sin(Math.PI * u) ** 2 * low; });
   }
   // Soft limiting: quiet material is untouched and peaks can never clip.
-  const limit = (v) => { const a = Math.abs(v); return a < 0.6 ? v : Math.sign(v) * (0.6 + 0.35 * Math.tanh((a - 0.6) / 0.35)); };
+  const limit = (x) => { const v = x * 1.5, a = Math.abs(v); return a < 0.6 ? v : Math.sign(v) * (0.6 + 0.35 * Math.tanh((a - 0.6) / 0.35)); };
   const pcm = new Int16Array(n * 2);
   for (let i = 0; i < n; i++) { pcm[2 * i] = limit(L[i]) * 32767; pcm[2 * i + 1] = limit(R[i]) * 32767; }
   return pcm;

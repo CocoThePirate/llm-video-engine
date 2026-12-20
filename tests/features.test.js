@@ -41,7 +41,7 @@ test('along: follows the path by distance and can face forwards', () => {
 
 test('effects off screen are left out, because the renderer crashes on distant ones', async () => {
   const { renderPng } = await import('../src/raster.js');
-  const far = [{ x: -900 }, { x: 3000 }, { y: -900 }, { y: 2000 }, { x: 5000 }, { y: 1e9 }, { x: -900, rot: 30, s: 2 }];
+  const far = [{ x: -900 }, { x: 3000 }, { y: -900 }, { y: 2000 }, { x: 5000 }, { y: 90000 }, { x: -900, rot: 30, s: 2 }];
   for (const fx of [{ glow: '20 #f00' }, { blur: 10 }, { shadow: '4 4 8' }]) for (const pos of far) {
     const s = svg({ ...dot, r: 50, x: 640, y: 360, ...pos, ...fx }, 0);
     assert.ok(!s.includes('<filter'), JSON.stringify({ fx, pos }));

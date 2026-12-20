@@ -34,7 +34,7 @@ A scene is one JSON object. Write only the moments where motion changes; the eng
 
 **Gravity:** `"fall":{"floor":600,"bounce":0.7}` drops an element from its `y` at time 0 and bounces it on the floor line, with squash and stretch. Optional `g` 2400, `squash` 0.3. Use `at` to delay the drop and a parent group to move it sideways.
 
-**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies, each shifted by `x`/`y` and delayed by `at` seconds. Also `cols` for a grid, `rot` and `s` per copy, `jit` [x,y] random scatter. Use it for rain, crowds, trees, stars. `jit` is plus or minus px and stable between renders; a third value randomises the start by up to that many seconds. Steady rain: `{"t":"line","pts":[[0,0],[0,16]],"x":640,"y":200,"loop":0.8,"k":{"0":{"y":200},"0.8":{"y":600,"e":"in"}},"rep":{"n":50,"jit":[500,0,0.8]}}`.
+**Repeat:** `"rep":{"n":5,"x":120,"at":0.1}` draws n copies, each shifted by `x`/`y` and delayed by `at` seconds. Also `cols` for a grid, `rot` and `s` per copy about the parent's origin (for a ring, offset the element inside a group placed at the ring's centre), `jit` [x,y] random scatter. Use it for rain, crowds, trees, stars. `jit` is plus or minus px and stable between renders; a third value randomises the start by up to that many seconds. Steady rain: `{"t":"line","pts":[[0,0],[0,16]],"x":640,"y":200,"loop":0.8,"k":{"0":{"y":200},"0.8":{"y":600,"e":"in"}},"rep":{"n":50,"jit":[500,0,0.8]}}`.
 
 **Copies with different values:** `rep.vals` lists one value per copy, so a whole chart takes three elements:
 ```json

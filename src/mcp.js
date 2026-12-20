@@ -21,17 +21,18 @@ const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'st
 
 // Each job runs in its own process: a crash in native rendering code becomes an error reply
 // instead of taking the server down, and memory is returned after every render.
-async function job(op, scene, options) {
-  const out = await run(process.execPath, [join(ROOT, 'src', 'job.js')], { timeout: 1_900_000, feed: (write) => write(JSON.stringify({ op, scene, options })) });
+async function job(op, scene, options, signal) {
+  const out = await run(process.execPath, [join(ROOT, 'src', 'job.js')], { timeout: 1_900_000, signal, feed: (write) => write(JSON.stringify({ op, scene, options })) });
   const { error, result } = JSON.parse(out);
   if (error) throw new Error(error);
   return result;
 }
 
-// Renders already use every core, so run them one after another.
+// Renders already use every core, so run them one after another. A cancelled call, which includes
+// one the client gave up waiting for, stops its render and frees the queue.
 let queue = Promise.resolve();
-const tool = (fn) => (args) => {
-  const job = queue.then(() => fn(args)).then(reply, (err) => ({ isError: true, ...reply(String(err.message).slice(0, 2000)) }));
+const tool = (fn) => (args, { signal }) => {
+  const job = queue.then(() => fn(args, signal)).then(reply, (err) => ({ isError: true, ...reply(String(err.message).slice(0, 2000)) }));
   queue = job;
   return job;
 };
@@ -49,7 +50,7 @@ server.registerTool('scene_guide', {
   title: 'Scene format guide',
   description: 'Returns the compact scene format (element types, properties, keyframes, easing, camera). Read once before the first create_video call.',
   inputSchema: {},
-}, tool(async () => readFileSync(join(ROOT, 'SCENE.md'), 'utf8')));
+}, async () => reply(readFileSync(join(ROOT, 'SCENE.md'), 'utf8')));
 
 server.registerTool('create_video', {
   title: 'Create video',
@@ -59,12 +60,12 @@ server.registerTool('create_video', {
     output: z.string().optional().describe('Output .mp4 path. A bare file name is saved in the engine output folder.'),
     mode: z.enum(['vector', 'hybrid', 'rife']).optional().describe('vector (default): exact and fastest. hybrid: RIFE doubles the frame rate. rife: experimental, ghosts on large motion.'),
   },
-}, tool(({ scene: s, output, mode }) => job('render', parse(s), { output: safeOutput(output), mode })));
+}, tool(({ scene: s, output, mode }, signal) => job('render', parse(s), { output: safeOutput(output), mode }, signal)));
 
 server.registerTool('preview_video', {
   title: 'Preview scene',
   description: 'Quickly render a few moments of a scene into one small JPEG contact sheet to check composition. Returns the image path.',
   inputSchema: { scene, times: z.array(z.number().min(0)).min(1).max(12).optional().describe('Seconds to sample. Default: 6 evenly spaced moments.') },
-}, tool(({ scene: s, times }) => job('preview', parse(s), { times })));
+}, tool(({ scene: s, times }, signal) => job('preview', parse(s), { times }, signal)));
 
 await server.connect(new StdioServerTransport());

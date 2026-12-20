@@ -1,5 +1,6 @@
 // Pipeline: scene -> frames -> mp4. Frames are streamed to ffmpeg, so vector mode writes no PNGs.
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat, statfs, writeFile, rename } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -11,21 +12,31 @@ import { writeWav } from './audio.js';
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
-const MIN_FREE_BYTES = 5e9;
+const MIN_FREE_BYTES = 5e9, MAX_TEMP_BYTES = 20e9;
+
+const running = new Set();
+/** Stop every program this process started. */
+export const stopAll = () => { for (const child of running) child.kill(); };
 
 /** Run a program with a time limit, keeping only the tail of its output. */
-export function run(cmd, args, { timeout = 600_000, cwd, feed, withStderr } = {}) {
+export function run(cmd, args, { timeout = 600_000, cwd, feed, withStderr, signal } = {}) {
   return new Promise((ok, fail) => {
+    if (signal?.aborted) return fail(new Error('cancelled'));
     const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: [feed ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     let out = '', err = '', fed = Promise.resolve(), timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeout);
+    const cancel = () => child.kill();
+    const finish = () => { clearTimeout(timer); running.delete(child); signal?.removeEventListener('abort', cancel); };
+    running.add(child);
+    signal?.addEventListener('abort', cancel);
     child.stdout.on('data', (d) => { out = (out + d).slice(-20_000); });
     child.stderr.on('data', (d) => { err = (err + d).slice(-4_000); });
-    child.on('error', (e) => { clearTimeout(timer); fail(new Error(`could not start ${cmd}: ${e.message}`)); });
+    child.on('error', (e) => { finish(); fail(new Error(`could not start ${cmd}: ${e.message}`)); });
     child.on('close', async (code) => {
-      clearTimeout(timer);
+      finish();
       const fedError = await fed.then(() => null, (e) => e);
-      if (code === 0 && !fedError) ok(withStderr ? out + err : out);
+      if (signal?.aborted) fail(new Error('cancelled'));
+      else if (code === 0 && !fedError) ok(withStderr ? out + err : out);
       else fail(code === 0 ? fedError : new Error(`${cmd} ${timedOut ? `timed out after ${timeout / 1000}s` : `exited with code ${code}`}: ${err.trim().split('\n').slice(-6).join('\n')}`));
     });
     if (feed) {
@@ -44,25 +55,29 @@ export function run(cmd, args, { timeout = 600_000, cwd, feed, withStderr } = {}
   });
 }
 
-async function checkDisk(dir) {
+async function checkDisk(dir, needed = 0) {
   const s = await statfs(dir);
-  if (s.bavail * s.bsize < MIN_FREE_BYTES) throw new Error(`less than ${MIN_FREE_BYTES / 1e9} GB free on the output drive; refusing to render`);
+  if (s.bavail * s.bsize < MIN_FREE_BYTES + needed) throw new Error(`less than ${Math.ceil((MIN_FREE_BYTES + needed) / 1e9)} GB free on the drive holding ${dir}; refusing to render`);
 }
 
+/** Worst case for RIFE's image files, which compress far better in practice: every pixel stored raw. */
+export const rifeBytes = (width, height, images) => width * height * 3 * images;
+
 /**
- * Remove what a killed render left behind. Names carry the process id, and only files in our own
- * naming pattern whose process has ended are touched, so renders in progress are safe.
+ * Remove what a killed render left behind. This runs in folders the user chose, so it only touches
+ * files with our full naming pattern whose process has ended; renders in progress are safe.
  */
 export async function cleanStale(outDir, workDir = join(ROOT, 'interpolated')) {
   const ended = (pid) => { try { process.kill(Number(pid), 0); return false; } catch (err) { return err.code === 'ESRCH'; } };
-  for (const [dir, pattern] of [[outDir, /\.(\d+)\.part\.(?:mp4|wav)$/], [workDir, /^job-(\d+)-/]]) {
+  for (const [dir, pattern, folders] of [[outDir, /^\.lve-(\d+)-[0-9a-f]{12}\.part\.(?:mp4|wav)$/, false], [workDir, /^job-(\d+)-\w{6}$/, true]]) {
     if (!existsSync(dir)) continue;
-    for (const name of readdirSync(dir)) {
-      const pid = pattern.exec(name)?.[1];
-      if (pid && ended(pid)) await rm(join(dir, name), { recursive: true, force: true });
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const pid = pattern.exec(entry.name)?.[1];
+      if (pid && (folders ? entry.isDirectory() : entry.isFile()) && ended(pid)) await rm(join(dir, entry.name), { recursive: folders, force: true });
     }
   }
 }
+export const tempName = (ext) => `.lve-${process.pid}-${randomBytes(6).toString('hex')}.part.${ext}`;
 
 let rifeCache;
 export function findRife() {
@@ -134,23 +149,29 @@ export async function previewSheet(spec, { times, output } = {}) {
 async function rifeVideo(scene, spec, out, { sourceFps, crf, preset, audioArgs, model = 'rife-v4.6' }) {
   const exe = findRife();
   if (!exe) throw new Error('RIFE is not installed');
+  const count = Math.max(2, Math.round(scene.dur * sourceFps));
+  // Measured: RIFE puts output frame i at input position i * inputs / outputs, and repeats the last input after that.
+  // One anchor past the end keeps the closing frames moving; the surplus output frames are not encoded.
+  const inputs = count + 1, total = Math.ceil((scene.frames * inputs) / count);
+  // RIFE needs every frame on disk at once, so a long or large scene could fill the drive.
+  const bytes = rifeBytes(scene.W, scene.H, inputs + total);
+  if (bytes > MAX_TEMP_BYTES) throw new Error(`it could need ${Math.round(bytes / 1e9)} GB of temporary images, above the ${MAX_TEMP_BYTES / 1e9} GB limit`);
   await mkdir(join(ROOT, 'interpolated'), { recursive: true });
+  await checkDisk(join(ROOT, 'interpolated'), bytes);
   const work = await mkdtemp(join(ROOT, 'interpolated', `job-${process.pid}-`));
   try {
     const inDir = join(work, 'in'), outDir = join(work, 'out');
     await mkdir(inDir); await mkdir(outDir);
     const gpu = await rifeGpu(exe, work);
-    const count = Math.max(2, Math.round(scene.dur * sourceFps));
-    // Anchors are spread so that the first and last output frames land on real renders.
-    const times = Array.from({ length: count }, (_, i) => (i * (scene.frames - 1)) / (count - 1) / scene.fps);
+    const times = Array.from({ length: inputs }, (_, i) => (i * total) / inputs / scene.fps);
     const { width, height } = { width: scene.W, height: scene.H };
     // One ffmpeg writes every anchor; low PNG compression is faster and the files are deleted straight after.
     await run(FFMPEG, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-i', '-', '-pix_fmt', 'rgb24', '-compression_level', '1', join(inDir, '%08d.png')], { feed: (write) => rasterize(spec, times, write) });
-    await run(exe, ['-i', inDir, '-o', outDir, '-n', String(scene.frames), '-m', model, '-f', '%08d.png', ...(gpu ? ['-g', gpu] : [])], { cwd: dirname(exe), timeout: 900_000 });
+    await run(exe, ['-i', inDir, '-o', outDir, '-n', String(total), '-m', model, '-f', '%08d.png', ...(gpu ? ['-g', gpu] : [])], { cwd: dirname(exe), timeout: 900_000 });
     const made = readdirSync(outDir).length;
-    if (made < scene.frames) throw new Error(`RIFE produced ${made} of ${scene.frames} frames`);
-    await run(FFMPEG, ['-v', 'error', '-y', '-framerate', String(scene.fps), '-i', join(outDir, '%08d.png'), ...audioArgs.input, ...x264(crf, preset), ...audioArgs.output, '-t', String(scene.dur), out]);
-    return count;
+    if (made < total) throw new Error(`RIFE produced ${made} of ${total} frames`);
+    await run(FFMPEG, ['-v', 'error', '-y', '-framerate', String(scene.fps), '-i', join(outDir, '%08d.png'), ...audioArgs.input, ...x264(crf, preset), ...audioArgs.output, '-frames:v', String(scene.frames), '-t', String(scene.dur), out]);
+    return inputs;
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -168,7 +189,7 @@ export async function createVideo(spec, { output, mode = 'vector', crf = 18, pre
   await mkdir(dirname(out), { recursive: true });
   await cleanStale(dirname(out));
   await checkDisk(dirname(out));
-  const tmp = out.replace(/\.mp4$/i, `.${process.pid}.part.mp4`);
+  const tmp = join(dirname(out), tempName('mp4'));
   const audioArgs = { input: [], output: ['-an'] };
   const wav = tmp.replace(/mp4$/, 'wav'), synth = scene.audio && typeof scene.audio === 'object';
   if (scene.audio) {

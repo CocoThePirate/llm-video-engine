@@ -91,11 +91,11 @@ If RIFE is missing or fails, the engine uses vector mode and says so in `notes`.
 
 ## Disk use
 
-Vector mode streams frames straight to ffmpeg and writes no image files. RIFE modes use a temporary folder in `interpolated/` that is deleted after each render, even on failure. The engine refuses to render with less than 5 GB free.
+Vector mode streams frames straight to ffmpeg and writes no image files. RIFE modes use a temporary folder in `interpolated/` that is deleted after each render, even on failure. Scenes whose images could need more than 20 GB (for example over 80 s at 720p60, or 9 s at 4K60) use vector mode instead. The engine refuses to render with less than 5 GB free.
 
 ## Layout
 
 - `src/scene.js` scene validation and drawing, `tween.js` easing and keyframes, `path.js` shapes and morphing, `presets.js`, `physics.js`, `fonts.js`, `audio.js`
 - `src/raster.js` parallel rendering, `pipeline.js` video output, `mcp.js` and `cli.js` entry points
 - `examples/` finished scenes to copy from: a chart, an explainer and a camera move
-- `benchmarks/` test scenes and timing history, `scripts/` benchmark, report and RIFE installer
+- `benchmarks/` test scenes and timing history, `scripts/` benchmark, report, fuzzer (`npm run fuzz -- 60 1`: seconds, seed) and RIFE installer

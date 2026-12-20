@@ -8,18 +8,19 @@ import { Resvg } from '@resvg/resvg-js';
 const found = (dir, files) => files.map((f) => join(dir, f)).filter((f) => existsSync(f));
 const WIN = join(process.env.WINDIR || 'C:\\Windows', 'Fonts');
 const ALL = [
-  ...found(WIN, ['segoeui.ttf', 'segoeuib.ttf', 'seguisb.ttf', 'seguibl.ttf', 'ariblk.ttf', 'georgia.ttf', 'georgiab.ttf', 'consola.ttf', 'consolab.ttf']),
+  ...found(WIN, ['segoeui.ttf', 'segoeuib.ttf', 'seguisb.ttf', 'seguibl.ttf', 'ariblk.ttf', 'georgia.ttf', 'georgiab.ttf', 'consola.ttf', 'consolab.ttf',
+    'segoeuii.ttf', 'segoeuiz.ttf', 'seguisbi.ttf', 'seguibli.ttf', 'georgiai.ttf', 'georgiaz.ttf', 'consolai.ttf', 'consolaz.ttf']),
   ...found('/System/Library/Fonts', ['Helvetica.ttc', 'Menlo.ttc', 'Supplemental/Arial Black.ttf', 'Supplemental/Georgia.ttf']),
-  ...found('/usr/share/fonts/truetype/dejavu', ['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf', 'DejaVuSerif.ttf', 'DejaVuSansMono.ttf']),
+  ...found('/usr/share/fonts/truetype/dejavu', ['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf', 'DejaVuSerif.ttf', 'DejaVuSansMono.ttf', 'DejaVuSans-Oblique.ttf', 'DejaVuSansMono-Oblique.ttf', 'DejaVuSerif-Italic.ttf']),
 ];
 const defaults = { defaultFontFamily: process.platform === 'win32' ? 'Segoe UI' : undefined };
 export const textFonts = { loadSystemFonts: ALL.length === 0, fontFiles: ALL, ...defaults };
 
 // On Windows the exact file for each family and weight is known. Weights follow CSS matching.
 const FACES = [
-  [/Segoe UI/, (w) => (w <= 500 ? 'segoeui.ttf' : w === 600 ? 'seguisb.ttf' : w === 700 ? 'segoeuib.ttf' : 'seguibl.ttf')],
-  [/Georgia/, (w) => (w <= 500 ? 'georgia.ttf' : 'georgiab.ttf')],
-  [/Consolas/, (w) => (w <= 500 ? 'consola.ttf' : 'consolab.ttf')],
+  [/Segoe UI/, (w, i) => (w <= 500 ? ['segoeui.ttf', 'segoeuii.ttf'] : w === 600 ? ['seguisb.ttf', 'seguisbi.ttf'] : w === 700 ? ['segoeuib.ttf', 'segoeuiz.ttf'] : ['seguibl.ttf', 'seguibli.ttf'])[i]],
+  [/Georgia/, (w, i) => (w <= 500 ? ['georgia.ttf', 'georgiai.ttf'] : ['georgiab.ttf', 'georgiaz.ttf'])[i]],
+  [/Consolas/, (w, i) => (w <= 500 ? ['consola.ttf', 'consolai.ttf'] : ['consolab.ttf', 'consolaz.ttf'])[i]],
   [/Arial Black/, () => 'ariblk.ttf'],
 ];
 const EXTRA = [
@@ -27,6 +28,8 @@ const EXTRA = [
   [/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/, ['msyh.ttc', 'YuGothM.ttc']],
   [/[\u1100-\u11ff\uac00-\ud7af]/, ['malgun.ttf']],
   [/[\u0900-\u0dff]/, ['Nirmala.ttc', 'Nirmala.ttf']],
+  [/[\u0370-\u08ff\u10a0-\u10ff\ufb13-\ufefc]/, ['segoeui.ttf', 'segoeuib.ttf']],
+  [/[\u0e00-\u0eff\u1780-\u17ff]/, ['LeelawUI.ttf', 'LeelaUIb.ttf']],
 ];
 const choices = new Map();
 
@@ -35,9 +38,9 @@ export function fontsFor(svg) {
   if (!svg.includes('<text')) return { loadSystemFonts: false };
   if (process.platform !== 'win32' || !ALL.length) return textFonts;
   const files = new Set();
-  for (const [, family, weight] of svg.matchAll(/font-family="(?:&#39;)?([^"&,]+)[^"]*" font-weight="(\d+)"/g)) {
+  for (const [, family, weight, italic] of svg.matchAll(/font-family="(?:&#39;)?([^"&,]+)[^"]*" font-weight="(\d+)"( font-style="italic")?/g)) {
     const face = FACES.find(([name]) => name.test(family));
-    if (face) files.add(face[1](Number(weight)));
+    if (face) files.add(face[1](Number(weight), italic ? 1 : 0));
   }
   for (const [chars, extra] of EXTRA) if (chars.test(svg)) extra.forEach((f) => files.add(f));
   const key = [...files].sort().join();

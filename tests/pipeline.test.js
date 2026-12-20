@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { cleanStale, createVideo, findRife, pickGpu, probe, ROOT, run } from '../src/pipeline.js';
+import { cleanStale, createVideo, findRife, pickGpu, probe, rifeBytes, ROOT, run, tempName } from '../src/pipeline.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'lve-test-'));
 test.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -82,9 +82,12 @@ test('MCP server: small text replies, real file, useful errors, no overwriting',
     assert.ok(blocked.error && /refusing to overwrite/.test(blocked.text));
     assert.equal(statSync(join(dir, 'keep.mp4')).size, 8);
 
+    rmSync(join(ROOT, 'output', 'preview.jpg'), { force: true }); // an old sheet must not pass for a new one
     const sheet = await call('preview_video', { scene, times: [0, 0.5] });
     assert.equal(sheet.error, false, sheet.text);
-    assert.ok(existsSync(JSON.parse(sheet.text).path));
+    const { path } = JSON.parse(sheet.text), { width, height } = await probe(path);
+    assert.deepEqual([width, height], [644, 180]); // two 320x180 frames and a 4px gap
+    for (const [x, want] of [[40, [255, 255, 255]], [160, [0x20, 0x40, 0x80]], [324 + 160, [255, 255, 255]], [324 + 40, [0x20, 0x40, 0x80]]]) close(await pixel(path, 0, x, 90), want, 14);
     assert.match((await call('scene_guide', {})).text, /create_video|"el"/);
   } finally { await client.close(); }
 });
@@ -110,12 +113,16 @@ test('leftovers of a killed render are removed; live renders and other files are
   const { mkdirSync } = await import('node:fs');
   const { spawnSync } = await import('node:child_process');
   const gone = spawnSync(process.execPath, ['-e', '']).pid, out = join(dir, 'stale'), work = join(dir, 'work');
-  mkdirSync(join(work, `job-${gone}-abc`, 'in'), { recursive: true });
-  mkdirSync(join(work, `job-${process.pid}-abc`)); mkdirSync(out);
-  for (const f of [`a.${gone}.part.mp4`, `a.${gone}.part.wav`, `b.${process.pid}.part.mp4`, 'c.part.mp4', 'mine.mp4']) writeFileSync(join(out, f), 'x');
+  mkdirSync(join(work, `job-${gone}-abcdef`, 'in'), { recursive: true });
+  mkdirSync(join(work, `job-${process.pid}-abcdef`)); mkdirSync(out);
+  const live = tempName('mp4'), dead = (ext) => tempName(ext).replace(process.pid, gone);
+  // The user's own files keep their names even when they look a little like ours.
+  const keep = [live, `holiday.${gone}.part.mp4`, 'trip.20241219.part.mp4', 'c.part.mp4', 'mine.mp4'], folder = dead('mp4');
+  for (const f of [dead('mp4'), dead('wav'), ...keep]) writeFileSync(join(out, f), 'x');
+  mkdirSync(join(out, folder));
   await cleanStale(out, work);
-  assert.deepEqual(readdirSync(out).sort(), [`b.${process.pid}.part.mp4`, 'c.part.mp4', 'mine.mp4'].sort());
-  assert.deepEqual(readdirSync(work), [`job-${process.pid}-abc`]);
+  assert.deepEqual(readdirSync(out).sort(), [...keep, folder].sort());
+  assert.deepEqual(readdirSync(work), [`job-${process.pid}-abcdef`]);
 });
 
 test('the MCP server survives a render process that is killed', { timeout: 60_000 }, async () => {
@@ -146,4 +153,45 @@ test('fewer workers start for large frames or low memory, but always at least on
   assert.equal(workerCount(uhd, { free: 32e9, cores: 16 }), 5);
   assert.equal(workerCount(uhd, { free: 1e9, cores: 16 }), 1);
   assert.equal(workerCount(hd, { free: 16e9, cores: 2 }), 1);
+});
+
+test('RIFE modes refuse scenes whose images could fill the disk, and use vector mode instead', { skip: !findRife() && 'RIFE is not installed' }, async () => {
+  assert.ok(rifeBytes(3840, 2160, 21_600) > 500e9);
+  // Small enough to render quickly as vectors, but above the limit as raw images.
+  const r = await createVideo({ ...scene, size: [1920, 1080], fps: 120, dur: 20, el: [] }, { output: join(dir, 'big.mp4'), mode: 'hybrid' });
+  assert.equal(r.mode, 'vector');
+  assert.match(r.notes.join(), /GB of temporary images/);
+});
+
+test('cancelling a call stops its render, leaves nothing running and frees the server', { timeout: 60_000 }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'src', 'mcp.js')], stderr: 'inherit' });
+  await client.connect(transport);
+  // Every process started by this server, directly or not. Recorded while the render runs, because orphans lose their parent.
+  const family = () => {
+    const rows = process.platform === 'win32'
+      ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }'], { encoding: 'utf8' })
+      : execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' });
+    const all = rows.trim().split(/\r?\n/).map((l) => l.trim().split(/\s+/)), found = new Map(), todo = [String(transport.pid)];
+    while (todo.length) { const parent = todo.pop(); for (const [pid, ppid, name] of all) if (ppid === parent && !found.has(pid)) { found.set(pid, name); todo.push(pid); } }
+    return found;
+  };
+  const alive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch { return false; } };
+  try {
+    const stop = new AbortController();
+    const long = client.callTool({ name: 'create_video', arguments: { scene: { ...scene, size: [1920, 1080], dur: 120, mblur: 1 }, output: join(dir, 'cancel.mp4') } }, undefined, { signal: stop.signal });
+    long.catch(() => {});
+    let started = new Map();
+    for (let i = 0; i < 20 && ![...started.values()].some((n) => /ffmpeg/.test(n)); i++) { await new Promise((r) => setTimeout(r, 200)); started = family(); }
+    assert.ok([...started.values()].some((n) => /ffmpeg/.test(n)), 'the render should have started ffmpeg');
+    assert.match((await client.callTool({ name: 'scene_guide', arguments: {} }, undefined, { timeout: 5000 })).content[0].text, /"el"/); // not queued behind a render
+    stop.abort();
+    await assert.rejects(long);
+    const next = await client.callTool({ name: 'create_video', arguments: { scene, output: join(dir, 'next.mp4') } }, undefined, { timeout: 20_000 });
+    assert.ok(!next.isError, next.content[0].text);
+    const left = [...started].filter(([pid]) => alive(pid));
+    assert.deepEqual(left, [], 'processes of the cancelled render are still running');
+    assert.ok(!existsSync(join(dir, 'cancel.mp4')));
+  } finally { await client.close(); }
 });
