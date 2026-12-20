@@ -5,7 +5,7 @@ import { fontsFor, outlineText } from './fonts.js';
 import { lightGlows } from './glow.js';
 import { oklab } from './tween.js';
 
-const SIDE = 960, MOMENTS = 8, SAMPLES = 24;
+const SIDE = 960;
 const light = Array.from({ length: 256 }, (_, v) => (v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4));
 const luminance = (px, i) => 0.2126 * light[px[i]] + 0.7152 * light[px[i + 1]] + 0.0722 * light[px[i + 2]];
 
@@ -26,7 +26,8 @@ async function draw(source) {
 const withoutText = (svg) => svg.replace(/<text[^>]*>/g, (tag) => tag.replace(/ (?:fill|stroke)="[^"]*"/g, '').replace('<text', '<text fill="#000" fill-opacity="0"'));
 
 export async function hardToRead(scene) {
-  const { W, H, dur } = scene, scale = Math.min(1, SIDE / Math.max(W, H)), w = Math.round(W * scale), h = Math.round(H * scale);
+  const { W, H, dur } = scene, moments = Math.min(24, Math.max(8, Math.round(dur * 0.8))), samples = Math.min(120, Math.max(24, Math.round(dur * 2)));
+  const scale = Math.min(1, SIDE / Math.max(W, H)), w = Math.round(W * scale), h = Math.round(H * scale);
   const ids = new Map(), idOf = (node) => { if (!ids.has(node)) ids.set(node, ids.size); return ids.get(node); };
   const textsAt = (t) => {
     const count = new Map();
@@ -37,9 +38,9 @@ export async function hardToRead(scene) {
     }).slice(0, 200);
   };
   const times = new Map(), wanted = new Map(), found = new Map();
-  for (let i = 0; i < SAMPLES; i++) { const t = (dur * (i + 0.5)) / SAMPLES; for (const { key } of textsAt(t)) times.set(key, [...(times.get(key) ?? []), t]); }
+  for (let i = 0; i < samples; i++) { const t = (dur * (i + 0.5)) / samples; for (const { key } of textsAt(t)) times.set(key, [...(times.get(key) ?? []), t]); }
   for (const list of times.values()) for (const q of [0.5, 0.15, 0.85]) { const t = list[Math.floor(q * list.length)]; wanted.set(t, (wanted.get(t) ?? 0) + 1); }
-  for (const t of [...wanted].sort((a, b) => b[1] - a[1]).slice(0, MOMENTS).map(([time]) => time).sort((a, b) => a - b)) {
+  for (const t of [...wanted].sort((a, b) => b[1] - a[1]).slice(0, moments).map(([time]) => time).sort((a, b) => a - b)) {
     const texts = textsAt(t), svg = scene.svgAt(t, scale);
     // Each text alone in a colour of its own shows which pixels belong to it.
     const marks = await draw(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${W} ${H}">${texts.map((x, i) => `<g transform="matrix(${x.full.map((v) => Number(v.toPrecision(10))).join(' ')})">${x.plain(`#${(i + 1).toString(16).padStart(2, '0')}0000`)}</g>`).join('')}</svg>`);

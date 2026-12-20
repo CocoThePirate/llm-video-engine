@@ -171,7 +171,7 @@ test('every JSON example in the guide is valid', async () => {
   const { readFileSync } = await import('node:fs');
   const blocks = [...readFileSync(new URL('../SCENE.md', import.meta.url), 'utf8').matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]);
   assert.ok(blocks.length >= 2);
-  for (const b of blocks) { const v = JSON.parse(b.trim().startsWith('{"dur"') ? b : `[${b}]`); assert.deepEqual(compileScene(Array.isArray(v) ? { dur: 4, el: v } : v).warnings, []); }
+  for (const b of blocks) { const v = JSON.parse(`[${b}]`), whole = v[0].dur || v[0].scenes; assert.deepEqual(compileScene(whole ? v[0] : { dur: 4, el: v }).warnings, []); }
 });
 
 test('the example and benchmark scenes compile without warnings', async () => {

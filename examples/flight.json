@@ -1,0 +1,23 @@
+{"audio":{"music":"calm","vol":0.6},"scenes":[
+ {"dur":5,"bg":"lin 90 #7cc6ee #fbe7c0","el":[
+  {"t":"ellipse","x":300,"y":620,"w":900,"h":260,"fill":"#8fbf6a"},{"t":"ellipse","x":1050,"y":660,"w":1000,"h":260,"fill":"#79ab57"},
+  {"id":"balloon","t":"group","x":360,"k":{"0":{"y":470},"5":{"y":270,"e":"lin"}},"osc":{"x":[14,4]},"el":[
+   {"t":"line","pts":[[-62,78],[-24,150]],"stroke":"#6b4a2b","sw":4},{"t":"line","pts":[[62,78],[24,150]],"stroke":"#6b4a2b","sw":4},
+   {"t":"circle","r":105,"fill":"#e5484d"},{"t":"ellipse","w":110,"h":210,"fill":"#ffd166"},{"t":"ellipse","w":36,"h":210,"fill":"#e5484d"},{"t":"rect","y":168,"w":60,"h":42,"cr":8,"fill":"#8d5524"}]},
+  {"t":"text","text":"1783","x":880,"y":270,"size":130,"weight":800,"fill":"#17324d","in":"rise 0.4"},{"t":"text","text":"A hot-air balloon carries people for the first time","x":880,"y":390,"size":38,"wrap":560,"fill":"#17324d","in":"fade 0.9"}]},
+ {"dur":5,"bg":"lin 90 #e9c9a0 #f7ecd5","in":"left 0.6","sfx":{"0":"whoosh"},"el":[
+  {"t":"rect","x":640,"y":660,"w":1280,"h":120,"fill":"#cfa76a"},
+  {"id":"flyer","t":"group","k":{"0":{"x":150,"y":500},"5":{"x":470,"y":300,"e":"out"}},"rot":-8,"el":[
+   {"t":"rect","y":-45,"w":250,"h":14,"cr":6,"fill":"#5b4636"},{"t":"rect","y":35,"w":250,"h":14,"cr":6,"fill":"#5b4636"},{"t":"line","pts":[[0,-40],[0,30]],"x":-100,"stroke":"#5b4636","sw":5,"rep":{"n":5,"x":50}},
+   {"t":"line","pts":[[-120,-5],[-220,-25]],"stroke":"#5b4636","sw":6},{"t":"rect","x":-225,"y":-35,"w":12,"h":60,"cr":4,"fill":"#5b4636"},{"t":"ellipse","x":140,"y":-5,"w":10,"h":110,"fill":"#5b4636aa","osc":{"sy":[0.8,0.15]}}]},
+  {"t":"text","text":"1903","x":880,"y":270,"size":130,"weight":800,"fill":"#3b2a1c","in":"rise 0.5"},{"t":"text","text":"The Wright brothers fly with an engine for 12 seconds","x":880,"y":390,"size":38,"wrap":560,"fill":"#3b2a1c","in":"fade 1"}]},
+ {"dur":5,"bg":"lin 90 #1f5fa8 #a9d5f5","in":"left 0.6","sfx":{"0":"whoosh"},"el":[
+  {"t":"ellipse","w":240,"h":60,"fill":"#ffffffaa","y":180,"loop":2.5,"k":{"0":{"x":1450},"2.5":{"x":-200,"e":"lin"}},"rep":{"n":4,"y":120,"at":0.6}},
+  {"id":"jet","t":"group","x":350,"y":330,"osc":{"y":[10,3]},"in":"left 0.2 1","el":[
+   {"t":"path","d":"M-170 -10L-215 -80L-180 -80L-120 -10Z","fill":"#1b3a5c"},{"t":"path","d":"M-190 -20H120Q190 -15 205 5Q190 25 120 28H-150Z","fill":"#f4f7fa"},{"t":"path","d":"M20 10L-70 100L-30 100L80 10Z","fill":"#c3d0dc"},{"t":"circle","r":6,"x":-90,"y":-2,"fill":"#1b3a5c","rep":{"n":9,"x":24}}]},
+  {"t":"text","text":"1939","x":900,"y":270,"size":130,"weight":800,"in":"rise 0.5"},{"t":"text","text":"The first jet plane takes off in Germany","x":900,"y":390,"size":38,"wrap":520,"in":"fade 1"}]},
+ {"dur":6,"bg":"lin 90 #05060f #1d2b53","in":"zoom 0.8","sfx":{"0":"rise","3":"ding"},"el":[
+  {"t":"circle","r":2,"x":640,"y":360,"rep":{"n":70,"jit":[640,360]}},{"t":"circle","r":90,"x":1130,"y":600,"fill":"#d9d9d2","glow":"40 #ffffff66"},
+  {"id":"rocket","t":"group","x":330,"k":{"0":{"y":560},"6":{"y":260,"e":"lin"}},"el":[
+   {"t":"path","d":"M-22 100Q0 230 22 100Z","fill":"lin 90 #fff3b0 #ff7b00","glow":"24 #ff9f1c","osc":{"sy":[0.15,0.25]}},{"t":"path","d":"M-34 70L-70 115L-34 105ZM34 70L70 115L34 105Z","fill":"#c1121f"},{"t":"path","d":"M0 -150Q40 -100 36 100H-36Q-40 -100 0 -150Z","fill":"#f5f5f5"},{"t":"circle","r":14,"y":-50,"fill":"#4cc9f0"}]},
+  {"t":"text","text":"1969","x":850,"y":250,"size":130,"weight":800,"in":"rise 0.6"},{"t":"text","text":"Apollo 11 lands on the Moon","x":850,"y":350,"size":38,"in":"fade 1.1"}]}]}

@@ -22,7 +22,7 @@ const REQUIRED = { circle: ['r'], ellipse: ['w', 'h'], rect: ['w', 'h'], path: [
 const NOT_KEYABLE = new Set(['id', 't', 'k', 'el', 'ref', 'osc', 'at', 'loop', 'show', 'font', 'anchor', 'cap', 'closed', 'fall', 'rep', 'along', 'turn', 'in', 'out', 'wrap', 'split', 'stagger']);
 const DEFAULTS = { x: 0, y: 0, s: 1, sx: 1, sy: 1, rot: 0, skew: 0, px: 0, py: 0, o: 1, sw: 4, trim: 1, blur: 0, depth: 1, cr: 0, size: 48, weight: 400, ls: 0 };
 const NUMERIC = new Set([...Object.keys(DEFAULTS), 'r', 'w', 'h', 'at', 'loop', 'wrap', 'stagger', 'p', 'n', 'f', 'spin', 'base', 'left']);
-const TOP = ['size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
+const TOP = ['scenes', 'size', 'fps', 'dur', 'bg', 'defs', 'el', 'cam', 'audio', 'title', 'mblur'];
 export const LIMITS = { dur: 120, pixels: 3840 * 2160, fps: 120, shapes: 5000 };
 
 // Far beyond anything useful, and well inside what the renderer survives: it crashes on huge shapes.
@@ -289,29 +289,74 @@ function repeat(nodes, rep, where, ctx) {
   });
 }
 
+const SCENE = ['dur', 'bg', 'el', 'in', 'sfx'], CHANGES = ['fade', 'left', 'right', 'rise', 'drop', 'zoom', 'blur', 'pop', 'spin'];
+/** Work out when each of several scenes starts, and put their sounds on the video's clock. */
+function planScenes({ scenes, audio, dur, cam }, problems) {
+  const list = [], sfx = { ...(typeof audio === 'object' ? audio?.sfx : undefined) }; let start = 0, sounds = false;
+  if (!Array.isArray(scenes) || !scenes.length || scenes.length > 100) { problems.push('scenes must be a list of 1 to 100 scenes, e.g. [{"dur":5,"bg":"#123","el":[...]},{"dur":4,"in":"fade 0.5","el":[...]}]'); return { dur: 1, audio, list }; }
+  scenes.forEach((s, i) => {
+    const where = `scenes[${i}]`;
+    if (!s || typeof s !== 'object' || Array.isArray(s)) { problems.push(`${where} must be an object`); return; }
+    for (const key of Object.keys(s)) if (!SCENE.includes(key)) problems.push(`${where}: unknown property "${key}"${nearest(key, SCENE) || `; use ${SCENE.join(', ')}`}`);
+    if (!(s.dur > 0 && s.dur <= LIMITS.dur)) { problems.push(`${where}.dur must be seconds between 0 and ${LIMITS.dur}`); return; }
+    const [name, seconds = '0.5', ...rest] = String(s.in ?? (i ? 'fade' : 'cut')).trim().split(/\s+/), length = name === 'cut' ? 0 : Math.min(Number(seconds), s.in === undefined ? s.dur : Infinity);
+    if ((s.in !== undefined && typeof s.in !== 'string') || rest.length || !['cut', ...CHANGES].includes(name) || !(length >= 0 && length <= s.dur)) problems.push(`${where}.in must be a transition and its seconds, e.g. "fade 0.5"; names: cut, ${CHANGES.join(', ')}`);
+    if (s.sfx !== undefined && (typeof s.sfx !== 'object' || s.sfx === null || Array.isArray(s.sfx))) problems.push(`${where}.sfx must map times to sounds, e.g. {"0.5":"pop"}`);
+    else for (const [t, sound] of Object.entries(s.sfx ?? {})) {
+      if (!(Number(t) >= 0)) { problems.push(`${where}.sfx["${t}"]: the time must be in seconds`); continue; }
+      const at = String(Number((start + Number(t)).toFixed(3))); sounds = true;
+      sfx[at] = sfx[at] === undefined ? sound : [sfx[at], sound].flat();
+    }
+    list.push({ where, scene: s, start, name, length }); start += s.dur;
+  });
+  if (sounds && typeof audio === 'string') problems.push('sfx cannot be added to an audio file; use either');
+  if (dur !== undefined && !(Math.abs(dur - start) < 0.01)) problems.push(`leave out dur: the video is as long as its scenes together, ${num(start)}s`);
+  if (cam !== undefined) problems.push('cam cannot be used with scenes; move or scale a group inside the scene instead');
+  return { dur: start || 1, audio: sounds && typeof audio !== 'string' ? { ...audio, sfx } : audio, list };
+}
+
+/** Each scene is a group with a background, its own clock, and a preset that brings it in over the one before. */
+function compileScenes({ list }, input, [W, H], ctx) {
+  const whole = ctx.dur;
+  const nodes = list.flatMap(({ where, scene, start, name, length }, i) => {
+    const next = list[i + 1], bg = scene.bg ?? input.bg ?? '#000';
+    ctx.dur = scene.dur;
+    const show = [start, ...(next ? [next.start + next.length] : [])], slides = length > 0 && ['left', 'right', 'rise', 'drop'].includes(name);
+    const node = compileElement({ t: 'group', at: start, show, el: scene.el ?? [], ...(length > 0 && { in: `${name} 0 ${length}` }) }, where, ctx);
+    // Where the contents slide in, the background fades in place: moved along, it would leave a strip of the old scene.
+    const back = compileElement({ t: 'rect', ...(slides && { at: start, show, in: `fade 0 ${length}` }), x: W / 2, y: H / 2, w: W, h: H, ...(bg && typeof bg === 'object' ? { k: Object.fromEntries(Object.entries(bg).map(([t, fill]) => [t, { fill }])) } : { fill: bg }) }, `${where}.bg`, ctx);
+    if (!node || !back) return [];
+    if (!slides) { node.children.unshift(back); node.weight++; }
+    return [...(slides ? [back] : []), Object.assign(node, { middle: [W / 2, H / 2], length: scene.dur })];
+  });
+  ctx.dur = whole;
+  return nodes;
+}
+
 export function compileScene(input) {
   const problems = [];
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new SceneError(['scene must be a JSON object']);
   for (const key of Object.keys(input)) if (!TOP.includes(key)) problems.push(`unknown top-level key "${key}"${nearest(key, TOP)}`);
   const [W, H] = Array.isArray(input.size) ? input.size : [1280, 720];
-  const fps = input.fps ?? 60, dur = input.dur;
+  const plan = input.scenes === undefined ? undefined : planScenes(input, problems);
+  const fps = input.fps ?? 60, { dur, audio } = plan ?? input;
   if (!(Number.isInteger(W) && Number.isInteger(H) && W >= 16 && H >= 16 && W % 2 === 0 && H % 2 === 0 && W * H <= LIMITS.pixels)) problems.push('size must be two even integers, up to 3840x2160');
   if (!(dur > 0 && dur <= LIMITS.dur)) problems.push(`dur must be seconds between 0 and ${LIMITS.dur}`);
   if (!(fps >= 1 && fps <= LIMITS.fps)) problems.push(`fps must be 1 to ${LIMITS.fps}`);
 
   const mblur = input.mblur ?? 0;
   if (!(mblur >= 0 && mblur <= 1)) problems.push('mblur must be 0 to 1 (0.5 looks like film)');
-  checkAudio(input.audio, problems);
+  checkAudio(audio, problems);
   const defs = input.defs || {}, compiled = {}, active = new Set();
   const ctx = {
-    problems, defs, notes: [], dur: input.dur,
+    problems, defs, notes: [], dur,
     resolveDef(ref, where) {
       if (active.has(ref)) { problems.push(`${where}: def "${ref}" uses itself`); return []; }
       if (!compiled[ref]) { active.add(ref); compiled[ref] = compileList(defs[ref], `defs.${ref}`, ctx); active.delete(ref); }
       return compiled[ref];
     },
   };
-  const nodes = compileList(input.el, 'el', ctx);
+  const nodes = plan ? [...compileScenes(plan, input, [W, H], ctx), ...compileList(input.el ?? [], 'el', ctx)] : compileList(input.el, 'el', ctx);
   const shapes = weigh(nodes);
   if (shapes > LIMITS.shapes) problems.push(`scene draws ${shapes} shapes, above the limit of ${LIMITS.shapes}; use smaller rep counts`);
   const ids = new Set();
@@ -330,7 +375,7 @@ export function compileScene(input) {
 
   if (problems.length) throw new SceneError(problems);
   const scene = { W, H, fps, dur, frames: Math.max(1, Math.round(dur * fps)), nodes, cam, bgTrack, target };
-  return { W, H, fps, dur, frames: scene.frames, audio: input.audio, mblur, textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
+  return { W, H, fps, dur, frames: scene.frames, audio, mblur, textsAt(t) { const canvas = [W, H]; canvas.texts = []; canvas.alpha = 1; canvas.seen = new Set(); renderSvg(scene, t, 1, canvas); return canvas.texts; }, get warnings() { const all = [...new Set(ctx.notes), ...lateKeys(scene), ...audit(scene)]; return all.length > 12 ? [...all.slice(0, 12), `and ${all.length - 12} more`] : all; }, svgAt: (t, scale) => renderSvg(scene, t, scale) };
 }
 
 // "{n}" shows the animated number n; "{n:1}" keeps one decimal.
@@ -763,20 +808,21 @@ function ownMoments(scene) {
 /** Keys that lie beyond the end of the video, with the delays of parents and copies counted in. */
 function lateKeys({ nodes, cam, dur }) {
   const first = new Map(); let visits = 0;
-  const walk = (list, base, looping) => {
+  const walk = (list, base, looping, part) => {
     for (const n of list) {
       if (++visits > 5000) return;
       const start = base + (n.spec.at ?? 0), times = Object.keys(n.spec.k ?? {}).map(Number), again = looping || n.spec.loop > 0;
       // Of several copies, the one that gets furthest counts.
-      if (times.length) { const at = again ? 0 : start + Math.max(...times), old = first.get(n.where); if (!old || at < old.at) first.set(n.where, { at, name: n.spec.id ? `"${n.spec.id}"` : n.where }); }
-      if (n.children) walk(n.children, start, again);
+      if (times.length) { const at = again ? 0 : start + Math.max(...times), old = first.get(n.where); if (!old || at < old.at) first.set(n.where, { at, part, name: n.spec.id ? `"${n.spec.id}"` : n.where }); }
+      if (n.children) walk(n.children, start, again, n.length ? { from: start, length: n.length } : part);
     }
   };
   walk(nodes, 0, false);
   if (cam.last) first.set('cam', { at: cam.last, name: 'cam' });
   if (visits > 5000) return [];
   // Movement that runs on a little past the end is normal.
-  return [...first.values()].filter(({ at }) => at > dur + Math.max(0.5, dur * 0.1)).slice(0, 4).map(({ at, name }) => `${name} has a key at ${num(at)}s, but the video ends at ${dur}s, so it never gets there`);
+  return [...first.values()].map(({ at, name, part }) => ({ name, at: at - (part?.from ?? 0), end: part?.length ?? dur, what: part ? 'its scene' : 'the video' }))
+    .filter(({ at, end }) => at > end + Math.max(0.5, end * 0.1)).slice(0, 4).map(({ at, name, end, what }) => `${name} has a key at ${num(at)}s, but ${what} ends at ${end}s, so it never gets there`);
 }
 
 function audit(scene) {
@@ -796,9 +842,11 @@ function audit(scene) {
     }
     for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) {
       const p = texts[a], q = texts[b];
+      if (p.part !== q.part && p.part && q.part) continue; // one scene replacing another
       if (p.text === q.text) continue; // stacking the same words is a deliberate effect
       const w = Math.min(p.box[2], q.box[2]) - Math.max(p.box[0], q.box[0]), h = Math.min(p.box[3], q.box[3]) - Math.max(p.box[1], q.box[1]);
-      const size = (t) => (t.box[2] - t.box[0]) * (t.box[3] - t.box[1]);
+      // Measured against one line, because lines that run into each other cannot be read however many there are.
+      const size = (t) => ((t.box[2] - t.box[0]) * (t.box[3] - t.box[1]) * 0.7) / ((t.lines - 1) * 1.15 + 0.7);
       if (w > 0 && h > 0 && (w * h) / Math.min(size(p), size(q)) > 0.12) {
         const key = `${name(p)} and ${name(q)}`, o = overlaps.get(key) ?? { count: 0, from: (dur * i) / samples };
         o.count++; overlaps.set(key, o);
@@ -847,9 +895,10 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
     const passed = { fill: p.fill ?? colours.fill, stroke: p.stroke ?? colours.stroke, sw: own('sw'), dash: own('dash'), cap: own('cap') };
     // A child just outside the frame still matters when this group's glow, blur or shadow reaches in.
     const reach = Math.min(Math.max(...canvas), pad + effectReach(p) * zoomOf(full));
-    if (canvas.texts) canvas.alpha *= p.o;
+    const { part } = canvas;
+    if (canvas.texts) { canvas.alpha *= p.o; if (node.length) canvas.part = node; }
     for (const c of node.children) { const r = renderNode(c, lt, defs, full, canvas, undefined, passed, inside, reach); if (r) { inner += r.svg; box = union(box, r.box); } }
-    canvas.alpha = alpha;
+    canvas.alpha = alpha; canvas.part = part;
   } else {
     // A colour on a group applies to children that do not set their own. Lines and outlined paths stay unfilled.
     if (p.fill === undefined && p.stroke === undefined) {
@@ -866,7 +915,7 @@ function renderNode(node, t, defs, parent, canvas, camera, colours = {}, lead = 
       const q = { ...DEFAULTS };
       const showing = !node.pieces || applyPresets(q, node.enter, node.exit, lt, (node.pieces.length / 2) * node.stagger);
       const lines = wrapText(p.text, p).length, trimmed = [box[0] + p.size * 0.35, box[1] + p.size * (0.35 + 0.2), box[2] - p.size * 0.35, box[3] - p.size * (0.35 + 0.2)];
-      if (lines && showing) canvas.texts.push({ node, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
+      if (lines && showing) canvas.texts.push({ node, lines, part: canvas.part, full, colour: parseColor(p.fill ?? '#fff') ?? undefined, faint: paintParts(p.fill ?? '#fff').some((c) => (parseColor(c)?.[3] ?? 1) < 0.35), size: p.size * zoomOf(full), plain: (fill) => shape('text', { ...p, fill, stroke: undefined, dash: undefined }, new Defs()), id: spec.id, text: String(p.text), alpha: canvas.alpha * p.o * q.o, box: mapBox(trimmed, full) });
     }
     if (node.pieces) box = grow(box, 150); // pieces travel while they enter and leave
     if (!onScreen(grow(box, effectReach(p)), full, canvas, pad)) return null;
