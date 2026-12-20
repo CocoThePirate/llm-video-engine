@@ -54,6 +54,8 @@ SSIM is not a useful judge here. Sparse RIFE scored 0.995 against vector mode on
 
 ## Limits
 
+- Text that starts to leave before its last letter has arrived is not checked for readability, because it is never there as a whole.
+- Split Japanese and Chinese text that is right-aligned sits about 1.5 px off compared with text that is not split.
 - A wide blur inside a see-through group with a glow of its own can look slightly different from the exact filter (measured: 0.4% of values, by at most 35 of 255; one case in about 9,800 random scenes).
 - The shadow of a group is lost when its children lie more than about half a frame outside the picture, even if the shadow itself would reach into it. Set the shadow on the children instead. Drawing them would risk the native crash described above.
 - Motion graphics, explainers and stylised scenes only. It cannot make photorealistic footage.

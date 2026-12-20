@@ -78,6 +78,10 @@ test('a background shared by scenes keeps changing through all of them', async (
   assert.equal(await pixel(make([{ dur: 1 }], { bg: {} }), 0.5, 5, 5).then(String), '0,0,0');
 });
 
+test('a cut after a scene of 2/3 s comes on its frame', () => {
+  const s = make([{ dur: 2 / 3, bg: '#111111' }, { dur: 1, in: 'cut', bg: '#222222' }]); assert.ok(!s.svgAt(39 / 60).includes('#222222')); assert.ok(s.svgAt(40 / 60).includes('#222222'));
+});
+
 test('each scene can have its own camera, with depth and follow', async () => {
   const el = [dot({ id: 'a', k: { 0: { x: 100 }, 2: { x: 500, e: 'lin' } } }), dot({ x: 500, y: 250, fill: '#ff0000', depth: 0.3 }), dot({ x: 600, y: 40, fill: '#00ff00', depth: 0 }), { t: 'group', x: 200, y: 200, el: [dot({ id: 'in', r: 10, x: 30, y: 0, fill: '#0000ff' })] }], bg = 'lin 0 #102030 #405060';
   for (const cam of [{ k: { 0: { x: 320 }, 2: { x: 420, s: 1.6, rot: 20 } } }, { follow: 'a', s: 2 }, { follow: 'in', s: 3 }]) for (const how of ['cut', 'left 0.2', 'blur 0.2', 'zoom 0.2']) {
@@ -107,6 +111,39 @@ test('a preview shows every scene, after its transition', () => {
     for (const p of s.parts) assert.ok(times.some((t) => t >= p.start + p.length && t < p.start + p.dur), `${n} scenes, the one at ${p.start}s`);
   }
   const many = previewTimes(make(Array.from({ length: 40 }, () => ({ dur: 2 })))); assert.equal(many.length, 12); assert.ok(many[0] < 2 && many[11] > 78);
+});
+
+test('scenery that goes on in another element is not reported', () => {
+  const wall = (id, x, more) => ({ t: 'rect', id, x, y: 180, w: 640, h: 360, fill: '#246', ...more }), pan = { k: { 0: { x: 320 }, 2: { x: 960 } } };
+  const notes = (el, cam, top) => compileScene({ size, dur: 2, cam, el, ...top }).warnings, grass = { t: 'rect', id: 'grass', x: 320, base: 360, w: 640, h: 80, fill: '#2a2' };
+  assert.deepEqual(notes([wall('a', 320), wall('b', 960, { fill: '#642' })], pan), []); assert.deepEqual(make([{ dur: 2, cam: pan, el: [wall('a', 320), wall('b', 960)] }]).warnings, []);
+  assert.deepEqual(notes([grass, { ...grass, id: 'sand', x: 960, fill: '#cb8' }], pan), []);
+  assert.deepEqual(notes([wall('sky', 320, { fill: '#8cf' })], pan, { bg: '#8cf' }), []);
+  assert.deepEqual(notes([grass, { ...grass, id: 'front', x: 640, w: 1400, h: 100 }], pan), []);
+  assert.deepEqual(notes([wall('wall', 320, { w: 2000, h: 1200 }), wall('screen', 320)], { k: { 0: { s: 1 }, 2: { s: 0.6 } } }), []);
+  assert.match(notes([wall('sky', 640, { w: 2000 }), grass], pan).join(), /^"grass" ends/); // the sky behind is no ground
+});
+
+test('brief elements in a long video are not said to be missing', () => {
+  const captions = Array.from({ length: 725 }, (_, i) => ({ t: 'text', text: `Word ${i}`, x: 320, y: 180, size: 40, show: [i * 0.4 + 0.05, i * 0.4 + 0.45] }));
+  assert.deepEqual(compileScene({ size, dur: 290, el: captions }).warnings, []);
+  const birds = Array.from({ length: 30 }, (_, i) => dot({ k: { [i * 9.37]: { x: -50 }, [i * 9.37 + 0.6]: { x: 700, e: 'lin' } } }));
+  assert.deepEqual(compileScene({ size, dur: 290, el: birds }).warnings, []);
+});
+
+test('late keys in a background are told on the clock of their scene', () => {
+  for (const how of ['fade 0.5', 'blur 0.5', 'left 0.5']) for (const last of [[], [{ dur: 4 }]]) assert.deepEqual(make([{ dur: 4 }, { dur: 4, in: how, bg: { 0: '#112233', 9: '#445566' } }, ...last]).warnings, ['scenes[1].bg has a key at 9s, but its scene ends at 4s, so it never gets there'], how);
+});
+
+test('every scene and caption is checked for readability, however many there are', async () => {
+  const words = (i, more) => ({ t: 'text', text: `Caption ${i}`, x: 320, y: 180, size: 50, weight: 800, ...more });
+  for (const [n, dur] of [[4, 6], [8, 6], [12, 30]]) for (const bad of [0, n >> 1, n - 1]) {
+    const notes = await hardToRead(compileScene({ size, dur, bg: '#123456', el: Array.from({ length: n }, (_, i) => words(i, { show: [(i * dur) / n, ((i + 1) * dur) / n], fill: i === bad ? '#123456' : '#fff' })) }));
+    assert.equal(notes.length, 1, `${bad} of ${n}: ${notes}`); assert.match(notes[0], new RegExp(`"Caption ${bad}" is hard to read`));
+  }
+  for (const bad of [3, 9, 19]) assert.match((await hardToRead(make(Array.from({ length: 20 }, (_, i) => ({ dur: 5, bg: i === bad ? '#ffffff' : '#123456', el: [words(i)] }))))).join(), new RegExp(`^text "Caption ${bad}" is hard to read[^,]*, because its colour is close to what is behind it$`));
+  const defs = { badge: [words('x')] }, use = { t: 'use', ref: 'badge' };
+  assert.match((await hardToRead(make([{ dur: 3, bg: '#123', el: [use] }, { dur: 3, bg: '#fff', el: [use] }], { defs }))).join(), /hard to read/);
 });
 
 test('scene lengths add up exactly, so cuts come on their frame', () => {

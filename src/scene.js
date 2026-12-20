@@ -292,7 +292,8 @@ function repeat(nodes, rep, where, ctx) {
 
 const SCENE = ['dur', 'bg', 'el', 'in', 'cam', 'sfx'], CHANGES = ['fade', 'left', 'right', 'rise', 'drop', 'zoom', 'blur', 'pop', 'spin'];
 /** Work out when each of several scenes starts, and put their sounds on the video's clock. */
-function planScenes({ scenes, audio, dur, cam }, problems) {
+function planScenes({ scenes, audio, dur, cam, fps }, problems) {
+  const rate = fps > 0 ? Number(fps) : 60;
   const list = [], sfx = { ...(typeof audio === 'object' ? audio?.sfx : undefined) }; let start = 0, sounds = false;
   if (!Array.isArray(scenes) || !scenes.length || scenes.length > 100) { problems.push('scenes must be a list of 1 to 100 scenes, e.g. [{"dur":5,"bg":"#123","el":[...]},{"dur":4,"in":"fade 0.5","el":[...]}]'); return { dur: 1, audio, list }; }
   scenes.forEach((s, i) => {
@@ -308,7 +309,9 @@ function planScenes({ scenes, audio, dur, cam }, problems) {
       const at = String(Number((start + Number(t)).toFixed(3))); sounds = true;
       sfx[at] = sfx[at] === undefined ? sound : [sfx[at], sound].flat();
     }
-    list.push({ where, scene: s, start, name, length }); start = Number((start + s.dur).toFixed(6)); // 50 x 2.4 is not quite 120 otherwise
+    list.push({ where, scene: s, start, name, length }); start += s.dur;
+    // 50 x 2.4 is not quite 120, and 2/3 s is not quite 40 frames. A start beside a frame is put on it.
+    const frame = Math.round(start * rate); start = Math.abs(start * rate - frame) < 1e-4 ? frame / rate : start;
   });
   if (sounds && typeof audio === 'string') problems.push('sfx cannot be added to an audio file; use either');
   if (dur !== undefined && !(Math.abs(dur - start) < 0.01)) problems.push(`leave out dur: the video is as long as its scenes together, ${num(start)}s`);
@@ -340,8 +343,9 @@ function compileScenes({ list }, shared, [W, H], ctx) {
     if (!node || !back) return [];
     if (scene.bg === undefined) back.tracks.fill = (t) => shared(start + t); // one background behind several scenes keeps running
     if (scene.cam !== undefined) node.camera = compileCam(scene.cam, node.children, [W, H], `${where}.cam`, ctx.problems);
+    back.span = { from: start, length: scene.dur };
     if (!slides) { node.children.unshift(back); node.weight++; }
-    return [...(slides ? [back] : []), Object.assign(node, { middle: [W / 2, H / 2], length: scene.dur })];
+    return [...(slides ? [back] : []), Object.assign(node, { middle: [W / 2, H / 2], length: scene.dur, back })];
   });
   ctx.dur = whole;
   return nodes;
@@ -797,7 +801,7 @@ function renderPieces(node, p, t, defs, m, canvas, pad) {
  */
 /** Moments when something is most likely to show: inside `show`, after entering, before leaving, at keys. */
 function ownMoments(scene, seen) {
-  const { dur } = scene, found = new Set(), missing = (n) => !seen.has(n) || n.children?.some(missing);
+  const { dur } = scene, found = new Set(), most = Math.ceil(Math.min(1000, Math.max(120, 600_000 / scene.shapes))), missing = (n) => !seen.has(n) || n.children?.some(missing);
   const walk = (nodes, base) => {
     for (const n of nodes) {
       if (found.size > 3000) return;
@@ -806,20 +810,22 @@ function ownMoments(scene, seen) {
       if (show) add(base + (show[0] + Math.min(show[1] ?? dur, dur)) / 2);
       if (n.enter) add(start + n.enter.start + n.enter.length);
       if (n.exit) add(start + n.exit.start - 0.02);
-      for (const t of Object.keys(n.spec.k ?? {})) add(start + Number(t));
+      // Something that crosses the frame is outside it at both keys.
+      Object.keys(n.spec.k ?? {}).map(Number).sort((a, b) => a - b).forEach((t, i, all) => { add(start + t); if (i) add(start + (t + all[i - 1]) / 2); });
       if (n.children) walk(n.children, start);
     }
   };
   walk(scene.nodes, 0);
-  const all = [...found].sort((a, b) => a - b), step = Math.max(1, all.length / 120);
-  return Array.from({ length: Math.min(all.length, 120) }, (_, i) => all[Math.floor(i * step)]);
+  const all = [...found].sort((a, b) => a - b), step = Math.max(1, all.length / most);
+  return Array.from({ length: Math.min(all.length, most) }, (_, i) => all[Math.floor(i * step)]);
 }
 
 /** Keys that lie beyond the end of the video, with the delays of parents and copies counted in. */
 function lateKeys({ nodes, cam, dur }) {
   const first = new Map(); let visits = 0;
-  const walk = (list, base, looping, part) => {
+  const walk = (list, base, looping, outer) => {
     for (const n of list) {
+      const part = n.span ?? outer;
       if (++visits > 5000) return;
       const start = base + (n.spec.at ?? 0), times = Object.keys(n.spec.k ?? {}).map(Number), again = looping || n.spec.loop > 0;
       // Of several copies, the one that gets furthest counts.
@@ -835,23 +841,31 @@ function lateKeys({ nodes, cam, dur }) {
   return [...first.values()].filter(({ at, end }) => at > end + Math.max(0.5, end * 0.1)).slice(0, 4).map(({ at, name, end, what }) => `${name} has a key at ${num(at)}s, but ${what} ends at ${end}s, so it never gets there`);
 }
 
-/** Ground, sky and the like that fill the frame until the camera moves and shows where they end. */
+/**
+ * Ground, sky and the like that fill the frame until the camera moves and shows where they end. Not when something
+ * else goes on there: a neighbour, something in front, or the wall behind a whole screen. A sky behind ground is no excuse.
+ */
 function shortBackdrops(scene) {
-  const { W, H, dur } = scene, found = new Map();
-  for (const world of [{ camera: scene, nodes: scene.nodes, from: 0, length: dur }, ...scene.nodes.filter((n) => n.camera).map((n) => ({ camera: n.camera, nodes: n.children, from: n.spec.at, length: n.length }))]) {
+  const { W, H, dur } = scene, found = new Map(), inside = (a, b) => a[0] >= b[0] - 2 && a[1] >= b[1] - 2 && a[2] <= b[2] + 2 && a[3] <= b[3] + 2;
+  const whole = { camera: scene, nodes: scene.nodes, from: 0, length: dur, paint: scene.bgTrack };
+  for (const world of [whole, ...scene.nodes.filter((n) => n.camera).map((n) => ({ camera: n.camera, nodes: n.children.filter((c) => c !== n.back), from: n.spec.at, length: n.length, paint: (t) => propsAt(n.back, t).fill }))]) {
     const shapes = world.nodes.filter((n) => ['rect', 'path', 'line'].includes(n.type));
     for (let i = 0; shapes.length && i < 40; i++) {
       const t = (world.length * (i + 0.5)) / 40, camera = cameraFor(world.camera, t);
-      if (camera) for (const n of shapes) {
+      if (!camera) continue;
+      const boxOf = (n) => { const p = propsAt(n, localTime(n.spec, t)), cam = camera(p.depth), own = matrixOf(p); return { p, cam, rest: bounds(n, p, own), box: bounds(n, p, cam ? mul(cam.m, own) : own) }; };
+      for (const n of shapes) {
         if (found.has(n.where) || !showsAt(n, t)) continue;
-        const p = propsAt(n, localTime(n.spec, t)), cam = camera(p.depth), own = matrixOf(p);
-        if (!cam || p.o < 0.1) continue;
-        const rest = bounds(n, p, own), b = bounds(n, p, mul(cam.m, own));
-        if (!rest || !b || b[0] > W || b[2] < 0 || b[1] > H || b[3] < 0) continue;
-        const across = rest[0] <= 1 && rest[2] >= W - 1, down = rest[1] <= 1 && rest[3] >= H - 1;
-        const narrow = across && (rest[1] <= 1 || rest[3] >= H - 1) && (b[0] > W * 0.01 || b[2] < W * 0.99);
-        const low = (across && rest[3] >= H - 1 && b[3] < H * 0.99) || (across && rest[1] <= 1 && b[1] > H * 0.01) || (down && (rest[0] <= 1 || rest[2] >= W - 1) && (b[1] > H * 0.01 || b[3] < H * 0.99));
-        if (narrow || low) found.set(n.where, `${n.spec.id ? `"${n.spec.id}"` : n.where} ends inside the picture at ${(world.from + t).toFixed(1)}s, because the camera moves; make it ${[narrow && 'wider', low && 'taller'].filter(Boolean).join(' and ')}`);
+        const { p, cam, rest, box: b } = boxOf(n);
+        if (!cam || p.o < 0.1 || !rest || !b || b[0] > W || b[2] < 0 || b[1] > H || b[3] < 0 || (typeof p.fill === 'string' && p.fill === world.paint(t))) continue;
+        const [left, top, right, bottom] = [rest[0] <= 1, rest[1] <= 1, rest[2] >= W - 1, rest[3] >= H - 1];
+        if (!(left && right && (top || bottom)) && !(top && bottom && (left || right))) continue;
+        const seen = [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(W, b[2]), Math.min(H, b[3])];
+        const gaps = [[left && b[0] > W * 0.01, [0, seen[1], b[0], seen[3]], 'wider'], [right && b[2] < W * 0.99, [b[2], seen[1], W, seen[3]], 'wider'], [top && b[1] > H * 0.01, [seen[0], 0, seen[2], b[1]], 'taller'], [bottom && b[3] < H * 0.99, [seen[0], b[3], seen[2], H], 'taller']].filter(([open]) => open);
+        if (!gaps.length) continue;
+        const others = world.nodes.map((o, at) => ({ o, front: at > world.nodes.indexOf(n) })).filter(({ o }) => o !== n && showsAt(o, t)).map((x) => ({ ...x, ...boxOf(x.o) })).filter((x) => x.box && x.p.o > 0.9 && (x.front || (left && right && top && bottom) || !inside(seen, x.box)));
+        const open = [...new Set(gaps.filter(([, gap]) => !others.some((x) => inside(gap, x.box))).map(([, , what]) => what))];
+        if (open.length) found.set(n.where, `${n.spec.id ? `"${n.spec.id}"` : n.where} ends inside the picture at ${(world.from + t).toFixed(1)}s, because the camera moves; make it ${open.join(' and ')}`);
       }
     }
   }

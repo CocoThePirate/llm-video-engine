@@ -36,6 +36,10 @@ test('a note names the real reason', async () => {
   const notes = (text, ...over) => hardToRead(compileScene({ dur: 3, bg: '#123', el: [{ t: 'text', text: 'Welcome', x: 640, y: 360, size: 120, weight: 800, ...text }, ...over] }));
   const card = (more) => ({ t: 'rect', x: 640, y: 360, w: 300, h: 200, fill: '#fff', ...more });
   for (const fill of ['#fff', 'lin 0 #f80 #ff0', '#f0f']) assert.match((await notes({ fill }, card())).join(), /partly covered/, fill);
+  for (const fill of ['#f0f', '#ff2bd6']) assert.match((await notes({}, card({ fill }))).join(), /partly covered/, `under ${fill}`);
+  const page = (more) => ({ t: 'rect', x: 640, y: 360, w: 1280, h: 720, fill: '#fff', ...more });
+  assert.deepEqual(await notes({}, page({ show: [1.5, 3] })), []); // the next page
+  assert.match((await notes({}, page())).join(), /partly covered/); // never to be seen
   assert.match((await notes({ fill: '#1a2a3a' })).join(), /colour is close/);
   assert.deepEqual(await notes({}, card({ fill: '#0004' })), []); // a light veil
   assert.deepEqual(await notes({ weight: 400 }, card({ w: 560, h: 6 })), []); // struck through

@@ -29,23 +29,37 @@ const withoutText = (svg) => recolour(svg, 'fill="#000" fill-opacity="0"');
 /** `budget` in ms: a scene that is very slow to draw gets fewer looks, the most useful ones first. */
 export async function hardToRead(scene, budget = 4000) {
   const began = performance.now();
-  const { W, H, dur } = scene, moments = Math.min(24, Math.max(8, Math.round(dur * 0.8))), samples = Math.max(24, Math.round(Math.min(120, dur * 2, 24_000 / scene.shapes)));
+  const { W, H, dur } = scene, moments = Math.min(24, Math.max(8, Math.round(dur * 0.8))), samples = Math.max(24, Math.round(Math.min(900, dur * 4, 24_000 / scene.shapes)));
   const scale = Math.min(1, SIDE / Math.max(W, H)), w = Math.round(W * scale), h = Math.round(H * scale);
   const ids = new Map(), idOf = (node) => { if (!ids.has(node)) ids.set(node, ids.size); return ids.get(node); };
   const textsAt = (t) => {
     const count = new Map();
     return scene.textsAt(t).filter((x) => {
-      const n = count.get(x.node) ?? 0; count.set(x.node, n + 1); x.key = `${idOf(x.node)} ${n}`;
+      // A def used in two scenes is two texts: each scene has its own background.
+      const node = `${idOf(x.node)} ${idOf(x.part)}`, n = count.get(node) ?? 0; count.set(node, n + 1); x.key = `${node} ${n}`;
       return x.alpha > 0.95 && x.whole && !x.faint && // faint text is meant to be faint
         !(x.part && t >= x.part.spec.at + x.part.length) && // its scene is over and the next one is covering it
         x.size * scale >= 8 && x.box[0] < W && x.box[1] < H && x.box[2] > 0 && x.box[3] > 0;
     }).slice(0, 200);
   };
-  const times = new Map(), wanted = new Map(), found = new Map();
-  for (let i = 0; i < samples; i++) { const t = (dur * (i + 0.5)) / samples; for (const { key } of textsAt(t)) times.set(key, [...(times.get(key) ?? []), t]); }
-  for (const list of times.values()) for (const q of [0.5, 0.15, 0.85]) { const t = list[Math.floor(q * list.length)]; wanted.set(t, (wanted.get(t) ?? 0) + 1); }
-  for (const t of [...wanted].sort((a, b) => b[1] - a[1]).slice(0, moments).map(([time]) => time)) {
-    if (performance.now() - began > budget) break;
+  const times = new Map(), shown = new Map(), found = new Map(), done = new Set();
+  for (let i = 0; i < samples; i++) { const t = (dur * (i + 0.5)) / samples; shown.set(t, textsAt(t).map((x) => x.key)); for (const key of shown.get(t)) times.has(key) ? times.get(key).push(t) : times.set(key, [t]); }
+  for (const [key, list] of times) times.set(key, [0.5, 0.15, 0.85].map((q) => list[Math.floor(q * list.length)]));
+  // Every text gets one look before any gets a second. Each time, the moment with the most texts still waiting is taken.
+  const plan = [], looks = new Map([...times.keys()].map((key) => [key, 0]));
+  for (let round = 0; round < 3; round++) {
+    const waiting = new Set([...looks].filter(([, n]) => n <= round).map(([key]) => key));
+    while (waiting.size && plan.length < (round ? moments : 150)) {
+      let best, most = 0;
+      for (const t of new Set([...waiting].slice(0, 300).map((key) => times.get(key)[round]))) { const n = plan.includes(t) ? 0 : shown.get(t).reduce((sum, key) => sum + waiting.has(key), 0); if (n > most) [best, most] = [t, n]; }
+      if (best === undefined) break;
+      plan.push(best);
+      for (const key of shown.get(best)) { looks.set(key, looks.get(key) + 1); waiting.delete(key); }
+    }
+  }
+  const look = async (t) => {
+    if (done.has(t) || performance.now() - began > budget) return;
+    done.add(t);
     const texts = textsAt(t), svg = scene.svgAt(t, scale);
     // Each text alone in a colour of its own shows which pixels belong to it.
     const marks = await draw(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${W} ${H}">${texts.map((x, i) => `<g transform="matrix(${x.full.map((v) => Number(v.toPrecision(10))).join(' ')})">${x.plain(`#${(i + 1).toString(16).padStart(2, '0')}0000`)}</g>`).join('')}</svg>`);
@@ -74,14 +88,24 @@ export async function hardToRead(scene, budget = 4000) {
       if (ink < 20) continue;
       if (hidden.length / ink > 0.15) {
         bright ??= await draw(recolour(svg, 'fill="#f0f"'));
-        covered = hidden.filter((i) => same(bright, behind, i) && (behind[i] < 195 || behind[i + 1] > 60 || behind[i + 2] < 195)).length;
+        // On something as pink as the bright text, only the text's own colour can tell.
+        covered = hidden.filter((i) => same(bright, behind, i) && (behind[i] < 195 || behind[i + 1] > 60 || behind[i + 2] < 195 || (x.colour && [0, 1, 2].some((c) => Math.abs(behind[i + c] - x.colour[c] * 255) > 60)))).length;
       }
-      const f = found.get(x.key) ?? { x, checked: 0, bad: [], covered: 0 };
+      const f = found.get(x.key) ?? { x, checked: 0, bad: [], covered: 0, gone: 0 };
       f.checked++;
+      if (covered / ink > 0.97) { f.gone++; f.goneAt ??= t; found.set(x.key, f); continue; }
       if (covered / ink > 0.15) f.covered++;
       if (covered / ink > 0.15 || lost / ink > 0.2) f.bad.push(t);
       found.set(x.key, f);
     }
+  };
+  for (const t of plan) await look(t);
+  // One look may have met something in passing, so a text that looked bad gets its other looks too.
+  const suspects = [...found].filter(([, f]) => f.checked < 3 && (f.bad.length || f.gone)).slice(0, 8);
+  for (const [key] of suspects) for (const t of times.get(key)) await look(t);
+  for (const f of found.values()) {
+    // Hidden completely after it could be read: the next page was laid over it.
+    if (f.gone < f.checked) f.checked -= f.gone; else { f.covered = f.gone; f.bad = [f.goneAt]; f.checked = 1; }
   }
   // Something that only passes over a text is fine.
   const bad = [...found.values()].filter((f) => f.bad.length > f.checked / 2);
