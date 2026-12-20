@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
-import { esc, fontAttrs, fontsFor, outlineText, textWidth } from '../src/fonts.js';
+import { esc, exportMeasures, fontAttrs, fontsFor, outlineText, textWidth } from '../src/fonts.js';
 import { compileScene } from '../src/scene.js';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -82,6 +82,13 @@ test('numbers are put together from digits, exactly where the font puts them', a
       assert.ok(off <= LIMIT && worst <= 64, `${font} ${weight} ${italic} ${JSON.stringify(more)}: ${off} values differ, by up to ${worst}`);
     }
   }
+});
+
+test('the table of measured text stays limited, and measures the same after it was emptied', () => {
+  const p = { font: 'sans', weight: 400, size: 100, ls: 0 }, before = textWidth('1,234 items', p);
+  for (let i = 0; i < 12; i++) textWidth(Array.from({ length: 900 }, (_, j) => `1 w${String.fromCharCode(97 + (i % 26))}${[...String(j)].map((c) => String.fromCharCode(97 + Number(c))).join('')} `).join(''), p);
+  assert.ok(exportMeasures().length < 8000, `${exportMeasures().length} entries`);
+  assert.equal(textWidth('1,234 items', p), before);
 });
 
 test('a running counter loads fonts only at its start', () => {

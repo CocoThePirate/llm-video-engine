@@ -95,6 +95,7 @@ const partsOf = (text) => text.match(/\d|\D+/g);
 /** Where each part of a text with numbers starts, at 100px, and the width of them all. Neighbours are measured in pairs, for their kerning. */
 function placeParts(parts, attrs) {
   const joints = parts.slice(1).map((next, i) => [parts[i].at(-1), next[0]]), need = new Set(['|', ...parts.map((t) => `${t}|`), ...joints.flatMap(([a, b]) => [`${a}|`, `${b}|`, `${a}${b}|`])]);
+  if (cache.size > 5000) cache.clear();
   let missing = [...need].filter((t) => !cache.has(`${attrs}|${t}`));
   if (missing.length) {
     if (missing.some((t) => /^\d+\|$/.test(t))) missing = [...new Set([...missing, ...DIGITS.flatMap((a) => [`${a}|`, ...DIGITS.map((b) => `${a}${b}|`)])])];
