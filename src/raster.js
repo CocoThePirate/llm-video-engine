@@ -10,12 +10,14 @@ const draw = (source) => { const svg = lightGlows(outlineText(source)); return n
 export const renderPng = (svg) => draw(svg).asPng();
 
 const BLUR_SAMPLES = 8;
-function average(n, sample) {
+async function average(n, sample) {
   let sum;
   for (let i = 0; i < n; i++) {
     const px = sample(i);
     sum ||= new Uint16Array(px.length);
     for (let j = 0; j < px.length; j++) sum[j] += px[j];
+    // resvg's memory is only freed from the event loop. Without this pause, 4K kept 8 pictures per worker.
+    await new Promise((r) => setImmediate(r));
   }
   const out = new Uint8Array(sum.length);
   for (let j = 0; j < sum.length; j++) out[j] = (sum[j] + n / 2) / n;
@@ -26,7 +28,7 @@ if (!isMainThread && workerData?.role === 'raster') {
   importMeasures(workerData.measures);
   const scene = compileScene(workerData.scene);
   let lastSvg, lastPixels;
-  parentPort.on('message', ({ index, t }) => {
+  parentPort.on('message', async ({ index, t }) => {
     const still = (time) => {
       const svg = scene.svgAt(time, workerData.scale);
       if (svg !== lastSvg) { lastPixels = draw(svg).pixels; lastSvg = svg; }
@@ -35,7 +37,7 @@ if (!isMainThread && workerData?.role === 'raster') {
     // Motion blur averages several moments within the shutter; unchanged frames skip the extra work.
     const open = scene.mblur / scene.fps;
     const moving = open > 0 && scene.svgAt(t, 1) !== scene.svgAt(t + open, 1);
-    const out = moving ? average(BLUR_SAMPLES, (i) => still(t + (open * i) / BLUR_SAMPLES)) : new Uint8Array(still(t)); // copy, because the buffer is transferred away
+    const out = moving ? await average(BLUR_SAMPLES, (i) => still(t + (open * i) / BLUR_SAMPLES)) : new Uint8Array(still(t)); // copy, because the buffer is transferred away
     parentPort.postMessage({ index, pixels: out }, [out.buffer]);
   });
 }

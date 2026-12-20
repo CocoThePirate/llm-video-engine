@@ -231,14 +231,14 @@ function repeatWithValues(s, where, ctx) {
   const { rep, ...base } = s, { vals, ...rest } = rep;
   const lists = vals && typeof vals === 'object' && !Array.isArray(vals) ? Object.entries(vals) : [];
   const n = rest.n ?? lists[0]?.[1]?.length;
-  if (!lists.length || !Number.isInteger(n) || n < 1 || n > 500 || lists.some(([p, v]) => ['t', 'id', 'rep'].includes(p) || !Array.isArray(v) || v.length !== n)) {
-    ctx.problems.push(`${where}.rep.vals needs one list per property, each with n values, e.g. {"x":150,"vals":{"h":[80,120],"fill":["#f80","#08f"]}}`);
+  if (!lists.length || !Number.isInteger(n) || n < 1 || n > 500 || lists.some(([p, v]) => ['t', 'id', 'rep'].includes(p) || !Array.isArray(v) || !v.length || (rest.n === undefined ? v.length !== n : v.length > n))) {
+    ctx.problems.push(`${where}.rep.vals needs one list per property, all equally long (or give n, and shorter lists repeat), e.g. {"x":150,"vals":{"h":[80,120],"fill":["#f80","#08f"]}}`);
     return [];
   }
   const own = lists.filter(([p]) => !p.startsWith('$')), slots = lists.filter(([p]) => p.startsWith('$')), used = new Set();
   const nodes = Array.from({ length: n }, (_, i) => {
-    const spec = { ...base, ...Object.fromEntries(own.map(([p, v]) => [p, v[i]])) };
-    return compileElement(slots.length ? fillIn(spec, Object.fromEntries(slots.map(([p, v]) => [p, v[i]])), used) : spec, where, ctx);
+    const spec = { ...base, ...Object.fromEntries(own.map(([p, v]) => [p, v[i % v.length]])) };
+    return compileElement(slots.length ? fillIn(spec, Object.fromEntries(slots.map(([p, v]) => [p, v[i % v.length]])), used) : spec, where, ctx);
   });
   for (const [p, v] of slots) if (v.some((x) => x === null || typeof x === 'boolean' || (typeof x === 'object' && !Array.isArray(x)))) ctx.problems.push(`${where}.rep.vals.${p} must list text, numbers or point lists`);
   for (const [p] of slots) if (!used.has(p)) ctx.problems.push(`${where}.rep.vals: nothing in the element uses "${p}"; placeholders are a $ and a word, e.g. "text":"$day"`);
@@ -257,8 +257,10 @@ function repeat(nodes, rep, where, ctx) {
     ctx.problems.push(`${where} needs n (1 to 500) and numbers, e.g. {"n":5,"x":120,"at":0.1}`);
     return [];
   }
-  // Scattered but repeatable: the same scene always renders the same way.
-  const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + salt * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
+  // Scattered but repeatable: the same scene always renders the same way. Each element has a pattern of
+  // its own, or confetti written as one element per colour would fall in identical clumps.
+  const own = jit.some(Boolean) ? (ctx.scatters = (ctx.scatters ?? -1) + 1) : 0;
+  const rand = (i, salt) => { const v = Math.sin((i + 1) * 12.9898 + (salt + own * 4) * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
   return Array.from({ length: n }, (_, i) => {
     const node = nodes[i % nodes.length];
     const col = cols ? i % cols : i, row = cols ? Math.floor(i / cols) : i;
